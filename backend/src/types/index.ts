@@ -8,7 +8,7 @@
 
 import { Request } from "express";
 
-// ── Auth ────────────────────────────────────────────────────────────────────
+// ── Auth ─────────────────────────────────────────────────────────────────────
 
 /**
  * The payload encoded inside a JWT issued to an admin after login.
@@ -26,13 +26,51 @@ export interface JwtPayload {
 }
 
 /**
- * Extends the Express Request type so that authenticated routes can
- * access `req.admin` after the auth middleware runs.
+ * The payload encoded inside a JWT issued to a tenant portal user.
+ * Keep this minimal — sensitive data should never be stored in a token.
  */
-export interface AuthenticatedRequest extends Request {
-  /** The verified JWT payload attached by the auth middleware. */
-  admin: JwtPayload;
+export interface TenantJwtPayload {
+  /** The tenant user's primary key in tenant_users. */
+  userId: string;
+
+  /** The tenant's primary key in tenants. */
+  tenantId: string;
+
+  /** The tenant's URL-safe slug — used to scope per-tenant schema queries. */
+  tenantSlug: string;
+
+  /** User's login email. */
+  email: string;
+
+  /** User's display name. */
+  name: string;
+
+  /** True for the initial admin user created at tenant onboarding. */
+  isAdmin: boolean;
+
+  /** FK to the roles table — null when no role is assigned. */
+  roleId: string | null;
+
+  /** Role name resolved at login — null when no role is assigned. */
+  roleName: string | null;
 }
+
+/**
+ * Extends Express's global Request type with both admin and tenant payloads.
+ * Both are optional at the type level; middleware guarantees presence on
+ * protected routes before any handler runs.
+ */
+declare global {
+  namespace Express {
+    interface Request {
+      admin: JwtPayload;
+      tenantUser: TenantJwtPayload;
+    }
+  }
+}
+
+/** Type alias kept for backward-compatibility across controllers and middleware. */
+export type AuthenticatedRequest = Request;
 
 // ── API Response Envelope ────────────────────────────────────────────────────
 
@@ -140,6 +178,13 @@ export interface UpdateTenantDto {
   domain?: string;
   /** Updated brand hex color code. Pass null to remove. */
   colorCode?: string | null;
+  /** Optional admin user credential update. Only fields provided are changed. */
+  adminUser?: {
+    name?: string;
+    email?: string;
+    /** Plain-text password — omit to keep the current password unchanged. */
+    password?: string;
+  };
 }
 
 // ── Role ─────────────────────────────────────────────────────────────────────
@@ -163,6 +208,107 @@ export interface UpdateRoleDto {
   name?: string;
   /** Updated description. */
   description?: string;
+}
+
+// ── Project ───────────────────────────────────────────────────────────────────
+
+/**
+ * Body expected when creating a project via POST /api/tenant/projects.
+ */
+export interface CreateProjectDto {
+  /** Project display name (required). */
+  name: string;
+  /** Location / site address. */
+  location?: string;
+  /** Budget in Indian Rupees Crore (e.g. 1.5 = ₹1.5 Cr). */
+  budget?: number;
+  /** Expected handover date — ISO 8601 date string (YYYY-MM-DD). */
+  handoverDate?: string;
+  /** Client / firm name. */
+  clientName?: string;
+  /** Project description or scope notes. */
+  description?: string;
+  /** tenant_users.id of the assigned Project Manager. */
+  assignedPmId?: string;
+}
+
+/**
+ * Body accepted for updating a project via PUT /api/tenant/projects/:id.
+ * All fields are optional — only supplied fields are updated.
+ */
+export interface UpdateProjectDto {
+  name?: string;
+  location?: string | null;
+  budget?: number | null;
+  handoverDate?: string | null;
+  clientName?: string | null;
+  description?: string | null;
+  assignedPmId?: string | null;
+}
+
+// ── Employee ──────────────────────────────────────────────────────────────────
+
+/**
+ * Body expected when creating a tenant employee via POST /api/tenant/employees.
+ */
+export interface CreateEmployeeDto {
+  name: string;
+  email: string;
+  /** Plain-text password — will be bcrypt-hashed before storage. */
+  password: string;
+  /** Role ID to assign — omit or null for no role. */
+  roleId?: string | null;
+  /** Whether the new account should have full admin access. */
+  isAdmin?: boolean;
+}
+
+/**
+ * Body accepted when updating a tenant employee via PUT /api/tenant/employees/:id.
+ * All fields are optional — only supplied fields are updated.
+ */
+export interface UpdateEmployeeDto {
+  name?: string;
+  email?: string;
+  /** Plain-text password — omit or leave empty to keep the current password. */
+  password?: string;
+  /** Updated role assignment — null to remove the role. */
+  roleId?: string | null;
+  /** Only admins may change the isAdmin flag of another user. */
+  isAdmin?: boolean;
+}
+
+// ── Task ─────────────────────────────────────────────────────────────────────
+
+export type TaskStatus = "TODO" | "IN_PROGRESS" | "DONE" | "BLOCKED";
+export type TaskPriority = "LOW" | "MEDIUM" | "HIGH";
+
+/**
+ * Body expected when creating a task via POST /api/tenant/tasks.
+ */
+export interface CreateTaskDto {
+  projectId: string;
+  title: string;
+  description?: string;
+  status?: TaskStatus;
+  priority?: TaskPriority;
+  /** tenant_users.id of the assignee — null to leave unassigned. */
+  assignedToId?: string | null;
+  /** ISO date string "YYYY-MM-DD". */
+  dueDate?: string | null;
+}
+
+/**
+ * Body accepted when updating a task via PUT /api/tenant/tasks/:id.
+ * All fields are optional — only supplied fields are updated.
+ */
+export interface UpdateTaskDto {
+  projectId?: string;
+  title?: string;
+  description?: string | null;
+  status?: TaskStatus;
+  priority?: TaskPriority;
+  assignedToId?: string | null;
+  dueDate?: string | null;
 }
 
 // ── PricingPlan ──────────────────────────────────────────────────────────────

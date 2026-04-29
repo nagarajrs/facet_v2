@@ -245,7 +245,7 @@ Once SSO is live and verified:
 | `frontend/src/middleware.ts` | Use `next-auth/middleware` instead of cookie check |
 | `backend/src/middleware/auth.ts` | Verify OIDC token via JWKS instead of local JWT |
 | `backend/src/routes/auth.ts` | Remove `/login` and `/logout` routes |
-| `backend/prisma/schema.prisma` | Remove `password` field from `Admin` model |
+| `backend/src/db/schema.ts` | Remove `password` field from `admins` table definition |
 | Various `.env` files | Add Azure AD credentials |
 
 ---

@@ -56,11 +56,11 @@ export function createApp(): Application {
   app.use(helmet());
 
   // ── CORS ──────────────────────────────────────────────────────────────────
-  // Allow requests only from the configured frontend origin.
-  // In production this should be the frontend container's public URL.
+  // Allow requests from both the admin console and the tenant portal.
+  // In production these should be the public URLs of each frontend container.
   app.use(
     cors({
-      origin: env.FRONTEND_URL,
+      origin: [env.FRONTEND_URL, env.TENANT_APP_URL],
       credentials: true,                // Allow cookies / Authorization headers
       methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
       allowedHeaders: ["Content-Type", "Authorization"],

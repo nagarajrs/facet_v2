@@ -9,15 +9,23 @@
 #   backend/src/docs/swagger.yaml
 # Keep both files in sync when making API changes.
 # =============================================================================
-
 openapi: "3.0.3"
 
 info:
-  title: Facet v2 Admin API
+  title: Facet v2 API
   version: "1.0.0"
   description: |
-    REST API for the Facet v2 admin console.
-    Allows Xovo Systems administrators to manage tenants and pricing plans.
+    REST API for the Facet v2 platform.
+
+    **Admin Console API** (`/api/auth/*`, `/api/tenants/*`, `/api/pricing/*`, `/api/roles/*`, `/api/upload/*`, `/api/templates/*`)
+    — Used by Xovo Systems administrators to manage tenants, pricing plans, roles, and document templates.
+    Requires an admin JWT obtained from `POST /api/auth/login`.
+
+    **Tenant Portal API** (`/api/tenant/*`)
+    — Used by the tenant portal application (`tenant-app`).
+    Public endpoints: login and config-by-domain.
+    Protected endpoints: require a tenant JWT obtained from `POST /api/tenant/auth/login`.
+    Includes: projects, tasks, employees, templates, project documents (S3 presigned upload/download), and document-access member management.
   contact:
     name: Xovo Systems Engineering
     email: engineering@xovosystems.com
@@ -31,12 +39,20 @@ servers:
 # ── Security ──────────────────────────────────────────────────────────────────
 components:
   securitySchemes:
-    BearerAuth:
+    AdminAuth:
       type: http
       scheme: bearer
       bearerFormat: JWT
       description: >
         JWT obtained from POST /auth/login.
+        Include as: Authorization: Bearer <token>
+
+    TenantAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: >
+        JWT obtained from POST /tenant/auth/login.
         Include as: Authorization: Bearer <token>
 
   # ── Reusable schemas ────────────────────────────────────────────────────────
@@ -93,7 +109,7 @@ components:
           type: string
           format: date-time
 
-    # Login response payload
+    # Login response payload (admin)
     LoginData:
       type: object
       properties:
@@ -103,6 +119,69 @@ components:
           example: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
         admin:
           $ref: "#/components/schemas/Admin"
+
+    # Tenant admin credentials (nested inside CreateTenant body)
+    TenantAdminInput:
+      type: object
+      required: [name, email, password]
+      properties:
+        name:
+          type: string
+          example: "Jane Smith"
+        email:
+          type: string
+          format: email
+          example: "jane@acmearchitects.com"
+        password:
+          type: string
+          minLength: 8
+          description: Temporary password — the admin should change it on first login.
+          example: "Temp@1234"
+
+    # Tenant admin update credentials (nested inside UpdateTenant body)
+    TenantAdminUpdate:
+      type: object
+      description: >
+        All fields optional. Omit any field to leave it unchanged.
+        Omit `password` entirely to keep the current password.
+      properties:
+        name:
+          type: string
+          example: "Jane Smith"
+        email:
+          type: string
+          format: email
+          example: "jane@acmearchitects.com"
+        password:
+          type: string
+          minLength: 8
+          description: New password. Leave blank or omit to keep the current password.
+          example: "NewPass@5678"
+
+    # Role record
+    Role:
+      type: object
+      properties:
+        id:
+          type: string
+          example: "clxrol123"
+        name:
+          type: string
+          example: "Project Manager"
+        description:
+          type: string
+          nullable: true
+          example: "Can create and manage projects and assign team members."
+        isSystem:
+          type: boolean
+          description: True for roles seeded by Xovo Systems — cannot be deleted via API.
+          example: true
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
 
     # Tenant status enum
     TenantStatus:
@@ -122,7 +201,7 @@ components:
           example: "149.00"
         currency:
           type: string
-          example: "USD"
+          example: "INR"
 
     # Full Tenant record
     Tenant:
@@ -144,7 +223,7 @@ components:
         phone:
           type: string
           nullable: true
-          example: "+1 555 000 0000"
+          example: "+91 98765 43210"
         address:
           type: string
           nullable: true
@@ -154,11 +233,12 @@ components:
           description: >
             Public URL of the firm's logo. Either an S3 URL returned by
             POST /upload/logo, or any externally hosted image URL.
-          example: "https://logos-bucket.s3.us-east-1.amazonaws.com/tenants/logos/abc123.png"
+          example: "https://logos-bucket.s3.ap-south-1.amazonaws.com/tenants/logos/abc123.png"
         domain:
           type: string
-          nullable: true
-          description: Tenant's primary domain name (e.g. "acmearchitects.com").
+          description: >
+            Tenant's primary email domain (required, unique — e.g. "acmearchitects.com").
+            Used for email-domain-based tenant resolution in the tenant portal.
           example: "acmearchitects.com"
         colorCode:
           type: string
@@ -181,6 +261,21 @@ components:
           type: string
           format: date-time
 
+    # Tenant admin user record (from GET /tenants/:id/admin)
+    TenantAdminRecord:
+      type: object
+      properties:
+        id:
+          type: string
+          example: "clxusr789"
+        name:
+          type: string
+          example: "Jane Smith"
+        email:
+          type: string
+          format: email
+          example: "jane@acmearchitects.com"
+
     # Full PricingPlan record
     PricingPlan:
       type: object
@@ -199,7 +294,7 @@ components:
           example: "149.00"
         currency:
           type: string
-          example: "USD"
+          example: "INR"
         maxUsers:
           type: integer
           nullable: true
@@ -228,21 +323,464 @@ components:
           type: string
           format: date-time
 
-# ── Default security for all protected routes ─────────────────────────────────
+    # Tenant user record (from GET /tenant/users)
+    TenantUser:
+      type: object
+      properties:
+        id:
+          type: string
+          example: "clxusr001"
+        tenantId:
+          type: string
+          example: "clxten456"
+        name:
+          type: string
+          example: "Jane Smith"
+        email:
+          type: string
+          format: email
+          example: "jane@acmearchitects.com"
+        isAdmin:
+          type: boolean
+          example: true
+        isActive:
+          type: boolean
+          example: true
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    # Tenant branding config (from GET /tenant/config/by-domain/:domain and login response)
+    TenantConfig:
+      type: object
+      properties:
+        name:
+          type: string
+          example: "Acme Architects"
+        slug:
+          type: string
+          example: "acme-architects"
+        logo:
+          type: string
+          nullable: true
+          example: "https://logos-bucket.s3.ap-south-1.amazonaws.com/tenants/logos/abc123.png"
+        colorCode:
+          type: string
+          nullable: true
+          example: "#1A2B3C"
+
+    # Tenant login response payload
+    TenantLoginData:
+      type: object
+      properties:
+        token:
+          type: string
+          description: Signed tenant JWT valid for 8 hours
+          example: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
+        user:
+          type: object
+          properties:
+            id:
+              type: string
+            name:
+              type: string
+            email:
+              type: string
+              format: email
+            isAdmin:
+              type: boolean
+            roleId:
+              type: string
+              nullable: true
+            roleName:
+              type: string
+              nullable: true
+              description: Role name resolved at login via LEFT JOIN — embedded in JWT
+        tenant:
+          $ref: "#/components/schemas/TenantConfig"
+
+    # Full Project record (tenant-scoped — stored in tenant_{slug}.projects)
+    Project:
+      type: object
+      properties:
+        id:
+          type: string
+          example: "a1b2c3d4-..."
+        name:
+          type: string
+          example: "Riverside Tower Phase 1"
+        location:
+          type: string
+          nullable: true
+          example: "Bandra, Mumbai"
+        budget:
+          type: string
+          nullable: true
+          description: Budget in Indian Rupees Crore (returned as string from NUMERIC column)
+          example: "2.50"
+        handoverDate:
+          type: string
+          format: date
+          nullable: true
+          example: "2026-12-31"
+        clientName:
+          type: string
+          nullable: true
+          example: "Riverside Developments Ltd."
+        description:
+          type: string
+          nullable: true
+        assignedPmId:
+          type: string
+          nullable: true
+          description: tenant_users.id of the assigned Project Manager
+        assignedPmName:
+          type: string
+          nullable: true
+          description: Resolved name of the assigned PM (via LEFT JOIN)
+        tasksDone:
+          type: integer
+          example: 3
+        tasksTotal:
+          type: integer
+          example: 8
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    # Employee record (tenant_users row, returned by employee endpoints)
+    Employee:
+      type: object
+      properties:
+        id:
+          type: string
+          example: "a1b2c3d4-..."
+        name:
+          type: string
+          example: "Priya Sharma"
+        email:
+          type: string
+          format: email
+          example: "priya@argofacade.com"
+        isAdmin:
+          type: boolean
+          example: false
+        isActive:
+          type: boolean
+          example: true
+        roleId:
+          type: string
+          nullable: true
+          example: "clxrol123"
+        roleName:
+          type: string
+          nullable: true
+          example: "Project Manager"
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    # Task record (tenant_{slug}.tasks row)
+    Task:
+      type: object
+      properties:
+        id:
+          type: string
+          example: "a1b2c3d4-..."
+        projectId:
+          type: string
+          example: "proj-uuid-..."
+        projectName:
+          type: string
+          nullable: true
+          description: Resolved via LEFT JOIN with projects
+          example: "Riverside Tower Phase 1"
+        title:
+          type: string
+          example: "Prepare structural drawings"
+        description:
+          type: string
+          nullable: true
+        status:
+          type: string
+          enum: [TODO, IN_PROGRESS, DONE, BLOCKED]
+          example: "IN_PROGRESS"
+        priority:
+          type: string
+          enum: [LOW, MEDIUM, HIGH]
+          example: "HIGH"
+        assignedToId:
+          type: string
+          nullable: true
+        assignedToName:
+          type: string
+          nullable: true
+          description: Resolved via LEFT JOIN with tenant_users
+        dueDate:
+          type: string
+          format: date
+          nullable: true
+          example: "2026-06-30"
+        createdById:
+          type: string
+        createdByName:
+          type: string
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    # Project status enum
+    ProjectStatus:
+      type: string
+      enum: [ACTIVE, ON_HOLD, COMPLETED]
+
+    # Template folder tree node (self-referential — children nested recursively)
+    FolderNode:
+      type: object
+      properties:
+        id:
+          type: string
+          example: "a1b2c3d4-..."
+        name:
+          type: string
+          example: "Structural Drawings"
+        parentId:
+          type: string
+          nullable: true
+        sortOrder:
+          type: integer
+          example: 0
+        children:
+          type: array
+          items:
+            $ref: "#/components/schemas/FolderNode"
+
+    # Template list item (platform-wide or tenant-private)
+    Template:
+      type: object
+      properties:
+        id:
+          type: string
+          example: "a1b2c3d4-..."
+        name:
+          type: string
+          example: "Residential Construction"
+        description:
+          type: string
+          nullable: true
+          example: "Standard folder layout for residential builds"
+        tenantId:
+          type: string
+          nullable: true
+          description: >
+            null = platform template (visible to all tenants);
+            non-null = tenant-private template (visible only to that tenant).
+          example: null
+        createdAt:
+          type: string
+          format: date-time
+
+    # Template with expanded folder tree
+    TemplateDetail:
+      allOf:
+        - $ref: "#/components/schemas/Template"
+        - type: object
+          properties:
+            folderTree:
+              type: array
+              description: Root-level folders; each has a nested `children` array.
+              items:
+                $ref: "#/components/schemas/FolderNode"
+
+    # Project folder (stored in tenant_{slug}.project_folders)
+    ProjectFolder:
+      type: object
+      properties:
+        id:
+          type: string
+          example: "a1b2c3d4-..."
+        projectId:
+          type: string
+          example: "proj-uuid-..."
+        name:
+          type: string
+          example: "Structural Drawings"
+        parentId:
+          type: string
+          nullable: true
+          description: Parent folder ID; null = root-level folder
+        s3Key:
+          type: string
+          description: S3 key prefix for all files stored inside this folder
+          example: "tenant-acme/projects/proj-uuid/Structural Drawings/"
+        createdById:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+
+    # Project file (stored in tenant_{slug}.project_files)
+    ProjectFile:
+      type: object
+      properties:
+        id:
+          type: string
+          example: "a1b2c3d4-..."
+        projectId:
+          type: string
+        folderId:
+          type: string
+          nullable: true
+          description: Parent folder ID; null = file at project root
+        name:
+          type: string
+          example: "foundation-plan-v2.pdf"
+        s3Key:
+          type: string
+          example: "tenant-acme/projects/proj-uuid/Structural Drawings/foundation-plan-v2.pdf"
+        mimeType:
+          type: string
+          nullable: true
+          example: "application/pdf"
+        sizeBytes:
+          type: integer
+          nullable: true
+          example: 2048000
+        status:
+          type: string
+          enum: [UPLOADING, AVAILABLE, DELETING]
+          description: >
+            UPLOADING = presigned URL issued, awaiting client PUT;
+            AVAILABLE = confirmed and accessible;
+            DELETING = S3 removal in progress.
+          example: "AVAILABLE"
+        uploadedById:
+          type: string
+        uploadedAt:
+          type: string
+          format: date-time
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    # Project document-access member
+    ProjectMember:
+      type: object
+      properties:
+        id:
+          type: string
+          example: "a1b2c3d4-..."
+        projectId:
+          type: string
+        userId:
+          type: string
+        userName:
+          type: string
+          example: "Priya Sharma"
+        userEmail:
+          type: string
+          format: email
+          example: "priya@argofacade.com"
+        canView:
+          type: boolean
+          description: May browse folder tree and see file metadata
+          example: true
+        canUpload:
+          type: boolean
+          description: May upload new files and create folders
+          example: true
+        canDownload:
+          type: boolean
+          description: May download files via presigned URL
+          example: false
+        addedById:
+          type: string
+        addedAt:
+          type: string
+          format: date-time
+
+    # Tenant dashboard summary counts
+    DashboardSummary:
+      type: object
+      properties:
+        tenantName:
+          type: string
+          example: "Argo Facade"
+        totalProjects:
+          type: integer
+          example: 12
+        totalEmployees:
+          type: integer
+          example: 34
+        activeTasks:
+          type: integer
+          example: 47
+        overdueTasks:
+          type: integer
+          example: 3
+
+# ── Default security for all admin routes ─────────────────────────────────────
 security:
-  - BearerAuth: []
+  - AdminAuth: []
 
 # ── Paths ─────────────────────────────────────────────────────────────────────
 paths:
+
+  # ── Health ───────────────────────────────────────────────────────────────────
+
+  /health:
+    get:
+      tags: [Health]
+      summary: Service health check
+      description: >
+        Public endpoint — no authentication required.
+        Returns HTTP 200 if the server is running.
+        Used by the ALB health check and ECS container health probe.
+      security: []
+      responses:
+        "200":
+          description: Service is healthy
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: "ok"
+                  timestamp:
+                    type: string
+                    format: date-time
+
+  # ────────────────────────────────────────────────────────────────────────────
+  # ADMIN CONSOLE API
+  # ────────────────────────────────────────────────────────────────────────────
 
   # ── Auth ────────────────────────────────────────────────────────────────────
 
   /auth/login:
     post:
-      tags: [Auth]
+      tags: [Admin — Auth]
       summary: Admin login
       description: Authenticate with email and password. Returns a JWT on success.
-      security: []   # Public endpoint — no token required
+      security: []
       requestBody:
         required: true
         content:
@@ -286,7 +824,7 @@ paths:
 
   /auth/logout:
     post:
-      tags: [Auth]
+      tags: [Admin — Auth]
       summary: Admin logout (stateless acknowledgement)
       description: >
         Stateless logout. The server cannot invalidate JWTs — the client
@@ -302,7 +840,7 @@ paths:
 
   /auth/me:
     get:
-      tags: [Auth]
+      tags: [Admin — Auth]
       summary: Get current admin profile
       description: Returns the profile of the authenticated admin. Used to verify token validity on page load.
       responses:
@@ -328,7 +866,7 @@ paths:
 
   /tenants:
     get:
-      tags: [Tenants]
+      tags: [Admin — Tenants]
       summary: List tenants (paginated)
       parameters:
         - name: page
@@ -368,15 +906,19 @@ paths:
                             type: integer
 
     post:
-      tags: [Tenants]
+      tags: [Admin — Tenants]
       summary: Create a new tenant
+      description: >
+        Creates a new tenant (architectural firm) and provisions its dedicated
+        PostgreSQL schema (`tenant_{slug}`). Also creates the initial admin user
+        in the same database transaction.
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [name, email]
+              required: [name, email, domain, adminUser]
               properties:
                 name:
                   type: string
@@ -385,9 +927,15 @@ paths:
                   type: string
                   format: email
                   example: "contact@acmearchitects.com"
+                domain:
+                  type: string
+                  description: >
+                    Primary email domain (required, unique — e.g. "acmearchitects.com").
+                    Used for email-domain-based tenant identification in the tenant portal.
+                  example: "acmearchitects.com"
                 phone:
                   type: string
-                  example: "+1 555 000 0000"
+                  example: "+91 98765 43210"
                 address:
                   type: string
                 planId:
@@ -398,15 +946,13 @@ paths:
                   description: >
                     Public URL of the firm's logo. Upload first via POST /upload/logo
                     to get an S3 URL, or provide any valid external image URL.
-                  example: "https://logos-bucket.s3.us-east-1.amazonaws.com/tenants/logos/abc.png"
-                domain:
-                  type: string
-                  description: Tenant's primary domain (e.g. "acmearchitects.com").
-                  example: "acmearchitects.com"
+                  example: "https://logos-bucket.s3.ap-south-1.amazonaws.com/tenants/logos/abc.png"
                 colorCode:
                   type: string
                   description: Brand hex color code — must be a 6-digit hex (e.g. "#1A2B3C").
                   example: "#1A2B3C"
+                adminUser:
+                  $ref: "#/components/schemas/TenantAdminInput"
       responses:
         "201":
           description: Tenant created
@@ -426,7 +972,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
         "409":
-          description: Email already in use
+          description: Email or domain already in use
           content:
             application/json:
               schema:
@@ -442,7 +988,7 @@ paths:
         description: Tenant CUID
 
     get:
-      tags: [Tenants]
+      tags: [Admin — Tenants]
       summary: Get a single tenant
       responses:
         "200":
@@ -464,8 +1010,12 @@ paths:
                 $ref: "#/components/schemas/ApiError"
 
     put:
-      tags: [Tenants]
+      tags: [Admin — Tenants]
       summary: Update a tenant (partial)
+      description: >
+        All fields are optional — only supplied fields are updated.
+        Optionally update the tenant's admin user credentials via the `adminUser` block.
+        Omit `adminUser.password` (or leave it blank) to keep the current password unchanged.
       requestBody:
         required: true
         content:
@@ -482,6 +1032,10 @@ paths:
                   type: string
                 address:
                   type: string
+                domain:
+                  type: string
+                  nullable: true
+                  description: Updated primary domain. Must be unique across all tenants.
                 planId:
                   type: string
                   nullable: true
@@ -489,14 +1043,12 @@ paths:
                   type: string
                   nullable: true
                   description: Updated logo URL. Pass null to remove.
-                domain:
-                  type: string
-                  nullable: true
-                  description: Updated primary domain. Pass null to remove.
                 colorCode:
                   type: string
                   nullable: true
                   description: Updated brand hex color. Pass null to remove.
+                adminUser:
+                  $ref: "#/components/schemas/TenantAdminUpdate"
       responses:
         "200":
           description: Updated tenant
@@ -509,15 +1061,27 @@ paths:
                     properties:
                       data:
                         $ref: "#/components/schemas/Tenant"
+        "400":
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
         "404":
           description: Tenant not found
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiError"
+        "409":
+          description: Domain already in use by another tenant
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
 
     delete:
-      tags: [Tenants]
+      tags: [Admin — Tenants]
       summary: Delete a tenant
       responses:
         "204":
@@ -529,9 +1093,43 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
 
+  /tenants/{id}/admin:
+    get:
+      tags: [Admin — Tenants]
+      summary: Get a tenant's admin user (name + email)
+      description: >
+        Returns the primary admin user record for the tenant.
+        Used by the Edit Tenant modal to pre-fill the admin credentials section.
+        Password is never returned.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+          description: Tenant CUID
+      responses:
+        "200":
+          description: Tenant admin user record
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/TenantAdminRecord"
+        "404":
+          description: Tenant or admin user not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+
   /tenants/{id}/status:
     patch:
-      tags: [Tenants]
+      tags: [Admin — Tenants]
       summary: Update tenant lifecycle status
       parameters:
         - name: id
@@ -566,7 +1164,7 @@ paths:
 
   /pricing:
     get:
-      tags: [Pricing]
+      tags: [Admin — Pricing]
       summary: List pricing plans
       parameters:
         - name: includeInactive
@@ -591,7 +1189,7 @@ paths:
                           $ref: "#/components/schemas/PricingPlan"
 
     post:
-      tags: [Pricing]
+      tags: [Admin — Pricing]
       summary: Create a pricing plan
       requestBody:
         required: true
@@ -608,10 +1206,11 @@ paths:
                   type: string
                 price:
                   type: number
-                  example: 149.00
+                  example: 14900.00
                 currency:
                   type: string
-                  default: "USD"
+                  default: "INR"
+                  example: "INR"
                 maxUsers:
                   type: integer
                   nullable: true
@@ -650,7 +1249,7 @@ paths:
           type: string
 
     get:
-      tags: [Pricing]
+      tags: [Admin — Pricing]
       summary: Get a single pricing plan
       responses:
         "200":
@@ -672,7 +1271,7 @@ paths:
                 $ref: "#/components/schemas/ApiError"
 
     put:
-      tags: [Pricing]
+      tags: [Admin — Pricing]
       summary: Update a pricing plan (partial)
       requestBody:
         required: true
@@ -715,7 +1314,7 @@ paths:
                         $ref: "#/components/schemas/PricingPlan"
 
     delete:
-      tags: [Pricing]
+      tags: [Admin — Pricing]
       summary: Hard-delete a pricing plan (blocked if tenants subscribed)
       responses:
         "204":
@@ -729,7 +1328,7 @@ paths:
 
   /pricing/{id}/deactivate:
     patch:
-      tags: [Pricing]
+      tags: [Admin — Pricing]
       summary: Soft-delete (deactivate) a pricing plan
       description: >
         Marks the plan as inactive. Existing tenant subscriptions are unaffected.
@@ -753,11 +1352,155 @@ paths:
                       data:
                         $ref: "#/components/schemas/PricingPlan"
 
+  # ── Roles ────────────────────────────────────────────────────────────────────
+
+  /roles:
+    get:
+      tags: [Admin — Roles]
+      summary: List all roles
+      description: Returns all roles ordered with system roles first, then alphabetically.
+      responses:
+        "200":
+          description: Array of roles
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: "#/components/schemas/Role"
+
+    post:
+      tags: [Admin — Roles]
+      summary: Create a custom role
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+                  maxLength: 100
+                  example: "Site Supervisor"
+                description:
+                  type: string
+                  maxLength: 500
+      responses:
+        "201":
+          description: Role created
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/Role"
+        "409":
+          description: Role name already exists
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+
+  /roles/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: Role CUID
+
+    get:
+      tags: [Admin — Roles]
+      summary: Get a single role
+      responses:
+        "200":
+          description: Role record
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/Role"
+        "404":
+          description: Role not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+
+    put:
+      tags: [Admin — Roles]
+      summary: Update a role (name or description)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  maxLength: 100
+                description:
+                  type: string
+                  maxLength: 500
+      responses:
+        "200":
+          description: Updated role
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/Role"
+        "404":
+          description: Role not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+
+    delete:
+      tags: [Admin — Roles]
+      summary: Delete a custom role (blocked for system roles)
+      responses:
+        "204":
+          description: Role deleted
+        "403":
+          description: System role cannot be deleted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: Role not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+
   # ── Upload ───────────────────────────────────────────────────────────────────
 
   /upload/logo:
     post:
-      tags: [Upload]
+      tags: [Admin — Upload]
       summary: Upload a tenant logo image to S3
       description: >
         Accepts a single image file (JPEG, PNG, GIF, WebP, or SVG) up to 5 MB.
@@ -792,7 +1535,7 @@ paths:
                           url:
                             type: string
                             description: Public S3 URL of the uploaded image
-                            example: "https://logos-bucket.s3.us-east-1.amazonaws.com/tenants/logos/abc123.png"
+                            example: "https://logos-bucket.s3.ap-south-1.amazonaws.com/tenants/logos/abc123.png"
         "400":
           description: No file provided, invalid file type, or file exceeds 5 MB
           content:
@@ -801,6 +1544,1786 @@ paths:
                 $ref: "#/components/schemas/ApiError"
         "401":
           description: Missing or invalid JWT token
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+
+  # ── Admin Templates ───────────────────────────────────────────────────────────
+
+  /templates:
+    get:
+      tags: [Admin — Templates]
+      summary: List all templates
+      description: >
+        Returns all templates: platform-wide (tenantId = null) and tenant-private.
+        Admin only.
+      responses:
+        "200":
+          description: Array of templates
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: "#/components/schemas/Template"
+
+    post:
+      tags: [Admin — Templates]
+      summary: Create a template
+      description: >
+        Omit `tenantId` (or pass null) to create a platform-wide template visible
+        to all tenants. Pass a tenant CUID to create a tenant-private template.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+                  example: "Residential Construction"
+                description:
+                  type: string
+                  nullable: true
+                tenantId:
+                  type: string
+                  nullable: true
+                  description: Omit or null = platform template; tenant CUID = tenant-private
+      responses:
+        "201":
+          description: Template created
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/TemplateDetail"
+
+  /templates/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: Template UUID
+
+    get:
+      tags: [Admin — Templates]
+      summary: Get a template with its full folder tree
+      responses:
+        "200":
+          description: Template detail with nested folder tree
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/TemplateDetail"
+        "404":
+          description: Template not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+
+    put:
+      tags: [Admin — Templates]
+      summary: Update a template's name or description
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                description:
+                  type: string
+                  nullable: true
+      responses:
+        "200":
+          description: Updated template
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/TemplateDetail"
+        "404":
+          description: Template not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+
+    delete:
+      tags: [Admin — Templates]
+      summary: Delete a template and all its folders
+      responses:
+        "204":
+          description: Template deleted
+        "404":
+          description: Template not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+
+  /templates/{id}/folders/{folderId}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: Template UUID
+      - name: folderId
+        in: path
+        required: true
+        schema:
+          type: string
+        description: >
+          POST: parent folder ID to add a child under (use "root" for root-level).
+          PUT/DELETE: ID of the folder to rename or remove.
+
+    post:
+      tags: [Admin — Templates]
+      summary: Add a child folder under the given parent
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+                  example: "MEP Drawings"
+      responses:
+        "200":
+          description: Updated template with new folder included
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/TemplateDetail"
+        "404":
+          description: Template or parent folder not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+
+    put:
+      tags: [Admin — Templates]
+      summary: Rename a folder within the template
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+                  example: "Updated Folder Name"
+      responses:
+        "200":
+          description: Updated template
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/TemplateDetail"
+        "404":
+          description: Template or folder not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+
+    delete:
+      tags: [Admin — Templates]
+      summary: Delete a folder from the template (cascades to children)
+      responses:
+        "200":
+          description: Updated template with folder removed
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/TemplateDetail"
+        "404":
+          description: Template or folder not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+
+  # ────────────────────────────────────────────────────────────────────────────
+  # TENANT PORTAL API
+  # All routes are prefixed /tenant/
+  # ────────────────────────────────────────────────────────────────────────────
+
+  # ── Tenant Auth ──────────────────────────────────────────────────────────────
+
+  /tenant/auth/login:
+    post:
+      tags: [Tenant Portal — Auth]
+      summary: Tenant user login
+      description: >
+        Authenticates a tenant portal user. The active tenant is resolved automatically
+        from the domain portion of the email address (e.g. `jane@acmearchitects.com`
+        → looks up tenant with `domain = "acmearchitects.com"`).
+        No slug or tenant selector is required.
+        Returns a tenant JWT, the user profile, and the tenant's branding config.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email:
+                  type: string
+                  format: email
+                  example: "jane@acmearchitects.com"
+                password:
+                  type: string
+                  minLength: 8
+                  example: "Temp@1234"
+      responses:
+        "200":
+          description: Login successful
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/TenantLoginData"
+        "400":
+          description: Validation error (missing/invalid fields)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Invalid credentials or tenant domain not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+
+  # ── Tenant Config ─────────────────────────────────────────────────────────────
+
+  /tenant/config/by-domain/{domain}:
+    get:
+      tags: [Tenant Portal — Auth]
+      summary: Get tenant branding config by email domain
+      description: >
+        Returns the tenant's branding (name, logo, colorCode) for a given email domain.
+        Called by the tenant portal login page on email field `onBlur` to apply branding
+        before the user submits the login form. This endpoint is public (no auth required).
+      security: []
+      parameters:
+        - name: domain
+          in: path
+          required: true
+          schema:
+            type: string
+          description: The email domain to look up (e.g. "acmearchitects.com")
+          example: "acmearchitects.com"
+      responses:
+        "200":
+          description: Tenant branding config
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/TenantConfig"
+        "404":
+          description: No tenant found for this domain
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+
+  # ── Tenant Dashboard ──────────────────────────────────────────────────────────
+
+  /tenant/dashboard/summary:
+    get:
+      tags: [Tenant Portal — Dashboard]
+      summary: Get dashboard summary counts
+      description: >
+        Returns aggregate counts for the authenticated tenant's dashboard:
+        total projects, total employees, active tasks, and overdue tasks.
+      security:
+        - TenantAuth: []
+      responses:
+        "200":
+          description: Dashboard summary
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/DashboardSummary"
+        "401":
+          description: Missing or invalid tenant JWT
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+
+  # ── Tenant Users ──────────────────────────────────────────────────────────────
+
+  /tenant/users:
+    get:
+      tags: [Tenant Portal — Users]
+      summary: List active users in the tenant
+      description: >
+        Returns all active users belonging to the authenticated user's tenant.
+        The tenant is derived from the JWT — no tenant ID parameter is needed.
+      security:
+        - TenantAuth: []
+      responses:
+        "200":
+          description: Array of tenant users
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: "#/components/schemas/TenantUser"
+        "401":
+          description: Missing or invalid tenant JWT
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+
+  # ── Tenant Projects ───────────────────────────────────────────────────────────
+
+  /tenant/projects:
+    get:
+      tags: [Tenant Portal — Projects]
+      summary: List projects (paginated)
+      description: >
+        Returns projects belonging to the authenticated user's tenant,
+        stored in the tenant's dedicated schema (`tenant_{slug}.projects`).
+      security:
+        - TenantAuth: []
+      parameters:
+        - name: page
+          in: query
+          schema:
+            type: integer
+            default: 1
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 20
+            maximum: 100
+        - name: search
+          in: query
+          description: Filter by project name or client name (case-insensitive)
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Paginated project list
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          projects:
+                            type: array
+                            items:
+                              $ref: "#/components/schemas/Project"
+                          total:
+                            type: integer
+        "401":
+          description: Missing or invalid tenant JWT
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+
+    post:
+      tags: [Tenant Portal — Projects]
+      summary: Create a project
+      security:
+        - TenantAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+                  example: "Riverside Tower Phase 1"
+                clientName:
+                  type: string
+                  example: "Riverside Developments Ltd."
+                status:
+                  $ref: "#/components/schemas/ProjectStatus"
+                handoverDate:
+                  type: string
+                  format: date
+                  description: ISO 8601 date string (YYYY-MM-DD)
+                  example: "2026-12-31"
+                description:
+                  type: string
+      responses:
+        "201":
+          description: Project created
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/Project"
+        "400":
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Missing or invalid tenant JWT
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+
+  /tenant/projects/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: Project UUID
+
+    get:
+      tags: [Tenant Portal — Projects]
+      summary: Get a single project
+      security:
+        - TenantAuth: []
+      responses:
+        "200":
+          description: Project record
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/Project"
+        "401":
+          description: Missing or invalid tenant JWT
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: Project not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+
+    put:
+      tags: [Tenant Portal — Projects]
+      summary: Update a project (partial)
+      security:
+        - TenantAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                clientName:
+                  type: string
+                  nullable: true
+                status:
+                  $ref: "#/components/schemas/ProjectStatus"
+                handoverDate:
+                  type: string
+                  format: date
+                  nullable: true
+                  description: ISO 8601 date string (YYYY-MM-DD). Pass null to clear.
+                description:
+                  type: string
+                  nullable: true
+      responses:
+        "200":
+          description: Updated project
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/Project"
+        "401":
+          description: Missing or invalid tenant JWT
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: Project not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+
+    delete:
+      tags: [Tenant Portal — Projects]
+      summary: Delete a project
+      security:
+        - TenantAuth: []
+      responses:
+        "200":
+          description: Project deleted
+        "401":
+          description: Missing or invalid tenant JWT
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: Project not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+
+  # ── Tenant Employees ──────────────────────────────────────────────────────────
+
+  /tenant/employees:
+    get:
+      tags: [Tenant Portal — Employees]
+      summary: List all employees (active and inactive)
+      description: Returns all employees for the authenticated tenant. Visible to all authenticated users.
+      security:
+        - TenantAuth: []
+      responses:
+        "200":
+          description: Array of employees
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: "#/components/schemas/Employee"
+        "401":
+          description: Missing or invalid tenant JWT
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+
+    post:
+      tags: [Tenant Portal — Employees]
+      summary: Create a new employee
+      description: >
+        Creates a new tenant user (employee). Requires admin or HR Manager role.
+        Only admins may set `isAdmin = true` on the new account.
+      security:
+        - TenantAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, email, password]
+              properties:
+                name:
+                  type: string
+                  example: "Priya Sharma"
+                email:
+                  type: string
+                  format: email
+                  example: "priya@argofacade.com"
+                password:
+                  type: string
+                  minLength: 8
+                  example: "Secure@1234"
+                roleId:
+                  type: string
+                  nullable: true
+                  description: Platform role to assign
+                isAdmin:
+                  type: boolean
+                  description: Only applied when the caller is an admin
+      responses:
+        "201":
+          description: Employee created
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/Employee"
+        "400":
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "403":
+          description: Caller is not admin or HR Manager
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: Email already in use within this tenant
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+
+  /tenant/employees/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: Employee (tenant_users) UUID
+
+    put:
+      tags: [Tenant Portal — Employees]
+      summary: Update an employee (partial)
+      description: >
+        All fields are optional. Leave `password` blank or omit to keep the current password.
+        Requires admin or HR Manager role.
+      security:
+        - TenantAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                email:
+                  type: string
+                  format: email
+                password:
+                  type: string
+                  minLength: 8
+                  description: Omit or leave blank to keep the current password
+                roleId:
+                  type: string
+                  nullable: true
+                isAdmin:
+                  type: boolean
+                  description: Only applied when the caller is an admin
+      responses:
+        "200":
+          description: Updated employee
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/Employee"
+        "403":
+          description: Caller is not admin or HR Manager
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: Employee not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+
+  /tenant/employees/{id}/status:
+    patch:
+      tags: [Tenant Portal — Employees]
+      summary: Activate or deactivate an employee
+      description: >
+        Toggles the employee's `isActive` flag. A user cannot deactivate their own account
+        (400 SELF_DEACTIVATION). Requires admin or HR Manager role.
+      security:
+        - TenantAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [isActive]
+              properties:
+                isActive:
+                  type: boolean
+                  description: true = activate, false = deactivate
+      responses:
+        "200":
+          description: Employee status updated
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/Employee"
+        "400":
+          description: Validation error or self-deactivation attempt
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "403":
+          description: Caller is not admin or HR Manager
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+
+  # ── Tenant Tasks ──────────────────────────────────────────────────────────────
+
+  /tenant/tasks:
+    get:
+      tags: [Tenant Portal — Tasks]
+      summary: List tasks (paginated)
+      description: >
+        Returns tasks for the authenticated tenant, stored in `tenant_{slug}.tasks`.
+        Optionally filter by project, status, priority, or search string.
+        Visible to all authenticated users.
+      security:
+        - TenantAuth: []
+      parameters:
+        - name: projectId
+          in: query
+          schema:
+            type: string
+          description: Filter to tasks belonging to this project
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [TODO, IN_PROGRESS, DONE, BLOCKED]
+        - name: priority
+          in: query
+          schema:
+            type: string
+            enum: [LOW, MEDIUM, HIGH]
+        - name: search
+          in: query
+          description: Case-insensitive search across title and description
+          schema:
+            type: string
+        - name: page
+          in: query
+          schema:
+            type: integer
+            default: 1
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 20
+            maximum: 100
+      responses:
+        "200":
+          description: Paginated task list
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          tasks:
+                            type: array
+                            items:
+                              $ref: "#/components/schemas/Task"
+                          total:
+                            type: integer
+                          page:
+                            type: integer
+                          limit:
+                            type: integer
+        "401":
+          description: Missing or invalid tenant JWT
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+
+    post:
+      tags: [Tenant Portal — Tasks]
+      summary: Create a task
+      description: Requires admin or Project Manager role.
+      security:
+        - TenantAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [projectId, title]
+              properties:
+                projectId:
+                  type: string
+                  description: UUID of the project this task belongs to
+                title:
+                  type: string
+                  maxLength: 500
+                  example: "Prepare structural drawings"
+                description:
+                  type: string
+                  nullable: true
+                status:
+                  type: string
+                  enum: [TODO, IN_PROGRESS, DONE, BLOCKED]
+                  default: TODO
+                priority:
+                  type: string
+                  enum: [LOW, MEDIUM, HIGH]
+                  default: MEDIUM
+                assignedToId:
+                  type: string
+                  nullable: true
+                  description: tenant_users.id of the assignee
+                dueDate:
+                  type: string
+                  format: date
+                  nullable: true
+                  example: "2026-06-30"
+      responses:
+        "201":
+          description: Task created
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/Task"
+        "400":
+          description: Validation error or project not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "403":
+          description: Caller is not admin or Project Manager
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+
+  /tenant/tasks/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: Task UUID
+
+    put:
+      tags: [Tenant Portal — Tasks]
+      summary: Update a task (partial)
+      description: All fields are optional. Requires admin or Project Manager role.
+      security:
+        - TenantAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                projectId:
+                  type: string
+                  description: Move task to a different project
+                title:
+                  type: string
+                  maxLength: 500
+                description:
+                  type: string
+                  nullable: true
+                status:
+                  type: string
+                  enum: [TODO, IN_PROGRESS, DONE, BLOCKED]
+                priority:
+                  type: string
+                  enum: [LOW, MEDIUM, HIGH]
+                assignedToId:
+                  type: string
+                  nullable: true
+                dueDate:
+                  type: string
+                  format: date
+                  nullable: true
+      responses:
+        "200":
+          description: Updated task
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/Task"
+        "403":
+          description: Caller is not admin or Project Manager
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: Task not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+
+    delete:
+      tags: [Tenant Portal — Tasks]
+      summary: Delete a task
+      description: Permanently deletes a task. Requires admin or Project Manager role.
+      security:
+        - TenantAuth: []
+      responses:
+        "200":
+          description: Task deleted
+        "403":
+          description: Caller is not admin or Project Manager
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: Task not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+
+  # ── Tenant Templates ──────────────────────────────────────────────────────────
+
+  /tenant/templates:
+    get:
+      tags: [Tenant Portal — Templates]
+      summary: List available templates
+      description: >
+        Returns platform-wide templates (tenantId = null) plus templates private to
+        the authenticated tenant. Used when seeding a new project's folder structure.
+      security:
+        - TenantAuth: []
+      responses:
+        "200":
+          description: Array of templates
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: "#/components/schemas/Template"
+        "401":
+          description: Missing or invalid tenant JWT
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+
+    post:
+      tags: [Tenant Portal — Templates]
+      summary: Create a tenant-private template
+      description: >
+        Creates a template scoped to the authenticated tenant.
+        The `tenantId` is injected server-side from the JWT — callers do not pass it.
+        Requires admin or Project Manager role.
+      security:
+        - TenantAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+                  example: "Commercial Fitout"
+                description:
+                  type: string
+                  nullable: true
+      responses:
+        "201":
+          description: Template created
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/TemplateDetail"
+        "403":
+          description: Caller is not admin or Project Manager
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+
+  /tenant/templates/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: Template UUID
+
+    get:
+      tags: [Tenant Portal — Templates]
+      summary: Get a template with its full folder tree
+      security:
+        - TenantAuth: []
+      responses:
+        "200":
+          description: Template detail
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/TemplateDetail"
+        "404":
+          description: Template not found or not accessible to this tenant
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+
+  /tenant/templates/{id}/folders/{folderId}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: Template UUID
+      - name: folderId
+        in: path
+        required: true
+        schema:
+          type: string
+        description: >
+          POST: parent folder ID ("root" for root-level).
+          PUT/DELETE: target folder ID.
+
+    post:
+      tags: [Tenant Portal — Templates]
+      summary: Add a child folder to a tenant-private template
+      security:
+        - TenantAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+                  example: "MEP Drawings"
+      responses:
+        "200":
+          description: Updated template
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/TemplateDetail"
+        "403":
+          description: Not authorised to modify this template
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+
+    put:
+      tags: [Tenant Portal — Templates]
+      summary: Rename a folder in a tenant-private template
+      security:
+        - TenantAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+      responses:
+        "200":
+          description: Updated template
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/TemplateDetail"
+        "403":
+          description: Not authorised to modify this template
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+
+    delete:
+      tags: [Tenant Portal — Templates]
+      summary: Delete a folder from a tenant-private template (cascades to children)
+      security:
+        - TenantAuth: []
+      responses:
+        "200":
+          description: Updated template
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/TemplateDetail"
+        "403":
+          description: Not authorised to modify this template
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+
+  # ── Tenant Project Documents ───────────────────────────────────────────────────
+
+  /tenant/projects/{projectId}/documents/folders:
+    parameters:
+      - name: projectId
+        in: path
+        required: true
+        schema:
+          type: string
+        description: Project UUID
+
+    get:
+      tags: [Tenant Portal — Documents]
+      summary: List project folders (flat)
+      description: >
+        Returns all folders for the project as a flat array.
+        Build a tree client-side using `parentId`.
+        Callers must have `canView` permission on the project.
+      security:
+        - TenantAuth: []
+      responses:
+        "200":
+          description: Array of project folders
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: "#/components/schemas/ProjectFolder"
+        "403":
+          description: Caller does not have canView permission
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+
+    post:
+      tags: [Tenant Portal — Documents]
+      summary: Create a folder within the project
+      description: >
+        Creates a new folder. Optionally pass `parentId` to nest under an existing folder.
+        Optionally pass `templateId` to seed the full folder tree from a template.
+        Callers must have `canUpload` permission.
+      security:
+        - TenantAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+                  example: "Structural Drawings"
+                parentId:
+                  type: string
+                  nullable: true
+                  description: Parent folder UUID. Omit for root-level.
+                templateId:
+                  type: string
+                  nullable: true
+                  description: Seed the full folder tree from this template UUID.
+      responses:
+        "201":
+          description: Folder created (or folder tree seeded from template)
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/ProjectFolder"
+        "403":
+          description: Caller does not have canUpload permission
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+
+  /tenant/projects/{projectId}/documents/files:
+    parameters:
+      - name: projectId
+        in: path
+        required: true
+        schema:
+          type: string
+
+    get:
+      tags: [Tenant Portal — Documents]
+      summary: List files in the project
+      description: >
+        Returns all `AVAILABLE` files for the project.
+        Optionally filter by folder. Callers must have `canView` permission.
+      security:
+        - TenantAuth: []
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: folderId
+          in: query
+          schema:
+            type: string
+          description: Filter to files in this folder UUID (omit for all files)
+      responses:
+        "200":
+          description: Array of project files
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: "#/components/schemas/ProjectFile"
+        "403":
+          description: Caller does not have canView permission
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+
+  /tenant/projects/{projectId}/documents/files/upload:
+    post:
+      tags: [Tenant Portal — Documents]
+      summary: Request a presigned S3 upload URL (step 1 of 2)
+      description: >
+        Creates a `ProjectFile` record in `UPLOADING` status and returns a presigned
+        S3 `PutObject` URL (valid 15 minutes). The client PUTs the file bytes
+        directly to S3 — no backend proxy. After the PUT succeeds, call
+        `POST /files/{fileId}/confirm` to move the record to `AVAILABLE`.
+        Callers must have `canUpload` permission.
+      security:
+        - TenantAuth: []
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, mimeType, sizeBytes]
+              properties:
+                name:
+                  type: string
+                  example: "foundation-plan-v2.pdf"
+                folderId:
+                  type: string
+                  nullable: true
+                  description: Folder to place the file in. Omit for root-level.
+                mimeType:
+                  type: string
+                  example: "application/pdf"
+                sizeBytes:
+                  type: integer
+                  example: 2048000
+      responses:
+        "200":
+          description: Presigned upload URL and file record
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          file:
+                            $ref: "#/components/schemas/ProjectFile"
+                          uploadUrl:
+                            type: string
+                            description: Presigned S3 PutObject URL (valid 15 minutes)
+                            example: "https://s3.amazonaws.com/bucket/key?X-Amz-Signature=..."
+        "403":
+          description: Caller does not have canUpload permission
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+
+  /tenant/projects/{projectId}/documents/files/{fileId}/confirm:
+    post:
+      tags: [Tenant Portal — Documents]
+      summary: Confirm file upload — mark as AVAILABLE (step 2 of 2)
+      description: >
+        Call after successfully PUTting file bytes to the presigned S3 URL.
+        Moves the file record from `UPLOADING` to `AVAILABLE` and sets `uploadedAt`.
+      security:
+        - TenantAuth: []
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: fileId
+          in: path
+          required: true
+          schema:
+            type: string
+          description: File UUID returned by the upload-request endpoint
+      responses:
+        "200":
+          description: File confirmed and now available
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/ProjectFile"
+        "404":
+          description: File not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+
+  /tenant/projects/{projectId}/documents/files/{fileId}/download:
+    get:
+      tags: [Tenant Portal — Documents]
+      summary: Get a presigned S3 download URL (valid 1 hour)
+      description: >
+        Returns a presigned S3 `GetObject` URL. The client downloads the file
+        directly from S3. Callers must have `canDownload` permission.
+      security:
+        - TenantAuth: []
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: fileId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Presigned download URL
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          downloadUrl:
+                            type: string
+                            description: Presigned S3 GetObject URL (valid 1 hour)
+                            example: "https://s3.amazonaws.com/bucket/key?X-Amz-Signature=..."
+        "403":
+          description: Caller does not have canDownload permission
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: File not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+
+  /tenant/projects/{projectId}/documents/files/{fileId}:
+    delete:
+      tags: [Tenant Portal — Documents]
+      summary: Delete a file
+      description: >
+        Marks the file `DELETING`, removes it from S3, then deletes the record.
+        Callers must have `canUpload` permission (upload permission grants delete rights).
+      security:
+        - TenantAuth: []
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: fileId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: File deleted
+        "403":
+          description: Caller does not have canUpload permission
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: File not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+
+  # ── Tenant Project Members ────────────────────────────────────────────────────
+
+  /tenant/projects/{projectId}/members:
+    parameters:
+      - name: projectId
+        in: path
+        required: true
+        schema:
+          type: string
+        description: Project UUID
+
+    get:
+      tags: [Tenant Portal — Document Members]
+      summary: List document-access members for a project
+      description: >
+        Returns users with explicit document-access records.
+        Tenant admins and the project's assigned PM always have implicit full access
+        (they do not appear here unless also explicitly added).
+      security:
+        - TenantAuth: []
+      responses:
+        "200":
+          description: Array of project members
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: "#/components/schemas/ProjectMember"
+        "401":
+          description: Missing or invalid tenant JWT
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+
+    post:
+      tags: [Tenant Portal — Document Members]
+      summary: Add a user to the project's document-access list
+      description: Requires admin or Project Manager role.
+      security:
+        - TenantAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [userId]
+              properties:
+                userId:
+                  type: string
+                  description: tenant_users.id of the user to add
+                canView:
+                  type: boolean
+                  default: true
+                canUpload:
+                  type: boolean
+                  default: false
+                canDownload:
+                  type: boolean
+                  default: false
+      responses:
+        "201":
+          description: Member added
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/ProjectMember"
+        "403":
+          description: Caller is not admin or Project Manager
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: User is already a member of this project
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+
+  /tenant/projects/{projectId}/members/{memberId}:
+    parameters:
+      - name: projectId
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: memberId
+        in: path
+        required: true
+        schema:
+          type: string
+        description: ProjectMember record UUID
+
+    put:
+      tags: [Tenant Portal — Document Members]
+      summary: Update a member's document-access permissions
+      description: Requires admin or Project Manager role.
+      security:
+        - TenantAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [canView, canUpload, canDownload]
+              properties:
+                canView:
+                  type: boolean
+                canUpload:
+                  type: boolean
+                canDownload:
+                  type: boolean
+      responses:
+        "200":
+          description: Updated member record
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/ProjectMember"
+        "403":
+          description: Caller is not admin or Project Manager
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: Member record not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+
+    delete:
+      tags: [Tenant Portal — Document Members]
+      summary: Remove a user from the project's document-access list
+      description: Requires admin or Project Manager role.
+      security:
+        - TenantAuth: []
+      responses:
+        "204":
+          description: Member removed
+        "403":
+          description: Caller is not admin or Project Manager
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: Member record not found
           content:
             application/json:
               schema:

@@ -11,7 +11,9 @@
 import { useEffect, useState, useCallback } from "react";
 import Header from "@/components/layout/Header";
 import TenantTable from "@/components/tenants/TenantTable";
+import TenantDetailPanel from "@/components/tenants/TenantDetailPanel";
 import AddTenantModal from "@/components/tenants/AddTenantModal";
+import EditTenantModal from "@/components/tenants/EditTenantModal";
 import api from "@/lib/api";
 import { ApiSuccess, Tenant, TenantListResponse, PricingPlan } from "@/types";
 
@@ -45,6 +47,12 @@ export default function TenantsPage() {
 
   /** Controls visibility of the Add Tenant modal. */
   const [showAddModal, setShowAddModal] = useState(false);
+
+  /** The tenant being edited, or null when the edit modal is closed. */
+  const [editingTenant, setEditingTenant] = useState<Tenant | null>(null);
+
+  /** The tenant whose detail panel is open, or null when closed. */
+  const [viewingTenant, setViewingTenant] = useState<Tenant | null>(null);
 
   /**
    * Fetches the tenant list from the API.
@@ -98,6 +106,15 @@ export default function TenantsPage() {
    */
   function handleTenantCreated(): void {
     setShowAddModal(false);
+    fetchTenants();
+  }
+
+  /**
+   * Called after EditTenantModal successfully saves changes.
+   * Closes the modal and refreshes the tenant list.
+   */
+  function handleTenantUpdated(): void {
+    setEditingTenant(null);
     fetchTenants();
   }
 
@@ -163,7 +180,12 @@ export default function TenantsPage() {
 
         {/* Table */}
         {!loading && !error && (
-          <TenantTable tenants={tenants} onRefresh={fetchTenants} />
+          <TenantTable
+            tenants={tenants}
+            onRefresh={fetchTenants}
+            onView={(tenant) => setViewingTenant(tenant)}
+            onEdit={(tenant) => setEditingTenant(tenant)}
+          />
         )}
 
       </div>
@@ -174,6 +196,28 @@ export default function TenantsPage() {
           plans={plans}
           onSuccess={handleTenantCreated}
           onClose={() => setShowAddModal(false)}
+        />
+      )}
+
+      {/* Edit Tenant Modal */}
+      {editingTenant && (
+        <EditTenantModal
+          tenant={editingTenant}
+          plans={plans}
+          onSuccess={handleTenantUpdated}
+          onClose={() => setEditingTenant(null)}
+        />
+      )}
+
+      {/* Tenant Detail Panel */}
+      {viewingTenant && (
+        <TenantDetailPanel
+          tenant={viewingTenant}
+          onClose={() => setViewingTenant(null)}
+          onEdit={(tenant) => {
+            setViewingTenant(null);
+            setEditingTenant(tenant);
+          }}
         />
       )}
     </>

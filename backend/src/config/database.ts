@@ -1,43 +1,49 @@
 /**
  * src/config/database.ts
  *
- * Singleton Prisma Client instance for the entire application.
+ * Drizzle ORM client — the single database connection used across the entire app.
  *
- * A single PrismaClient is shared across the process to prevent exhausting
- * the PostgreSQL connection pool. In development, the instance is attached
- * to the global object so that hot-reloads (via ts-node-dev) do not create
- * a new client on every file change.
+ * Uses a pg Pool for connection pooling. All services import `db` from here.
+ * The Pool is a module-level singleton — Node.js module caching ensures it is
+ * created once per process, surviving ts-node-dev hot-reloads without leaking
+ * connections.
+ *
+ * Pool sizing:
+ *   - Production: up to 20 connections (sized for AWS RDS General Purpose tier).
+ *   - Development: capped at 5 to avoid exhausting the local Docker postgres.
  */
 
-import { PrismaClient } from "@prisma/client";
+import { drizzle } from "drizzle-orm/node-postgres";
+import { Pool } from "pg";
 import { env } from "./env";
-
-/** Extend the Node.js global type to hold our Prisma singleton in dev. */
-declare global {
-  // eslint-disable-next-line no-var
-  var __prisma: PrismaClient | undefined;
-}
+import * as schema from "../db/schema";
 
 /**
- * Creates a new PrismaClient configured for the current environment.
+ * pg connection pool.
+ * Drizzle acquires and releases connections automatically per query.
+ */
+const pool = new Pool({
+  connectionString: env.DATABASE_URL,
+  max: env.NODE_ENV === "production" ? 20 : 5,
+});
+
+/**
+ * Drizzle ORM client bound to the pg pool and the full platform schema.
+ *
+ * The schema binding enables the relational query API:
+ *   db.query.tenants.findMany({ with: { plan: true } })
+ *
  * Query logging is enabled in development to aid debugging.
  */
-function createPrismaClient(): PrismaClient {
-  return new PrismaClient({
-    log:
-      env.NODE_ENV === "development"
-        ? ["query", "info", "warn", "error"]
-        : ["warn", "error"],
-  });
-}
+export const db = drizzle(pool, {
+  schema,
+  logger: env.NODE_ENV === "development",
+});
 
 /**
- * The application-wide Prisma Client instance.
- *
- * - In production: a fresh instance is created once per process start.
- * - In development: the instance is cached on `global` to survive hot-reloads.
+ * Gracefully drains and closes all connections in the pg pool.
+ * Called during SIGTERM / SIGINT shutdown in server.ts.
  */
-export const prisma: PrismaClient =
-  env.NODE_ENV === "production"
-    ? createPrismaClient()
-    : (global.__prisma ??= createPrismaClient());
+export async function closePool(): Promise<void> {
+  await pool.end();
+}

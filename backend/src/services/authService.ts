@@ -6,29 +6,27 @@
  * Responsibilities:
  *   - Validate login credentials against the database.
  *   - Issue JWTs upon successful authentication.
- *   - Return sanitized admin data (no passwords exposed to callers).
+ *   - Return sanitized admin data (password never exposed to callers).
  *
  * NOTE: This service handles local email/password auth only.
- * SSO via Xovo Systems email is planned for a future release
- * (see docs/sso-migration.md for migration guide).
+ * SSO via Xovo Systems Azure AD is planned — see docs/sso-migration.md.
  */
 
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
-import { prisma } from "../config/database";
+import { db } from "../config/database";
 import { env } from "../config/env";
 import { AppError } from "../middleware/errorHandler";
 import { JwtPayload } from "../types";
 
 /**
- * Shape of the data returned after a successful login.
- * Excludes the hashed password — never expose it outside the service layer.
+ * Shape returned after a successful login.
+ * The hashed password is never included.
  */
 export interface LoginResult {
   /** Signed JWT for the authenticated admin session. */
   token: string;
-
-  /** Sanitized admin profile (no password field). */
+  /** Sanitized admin profile — no password field. */
   admin: {
     id: string;
     email: string;
@@ -41,48 +39,47 @@ export interface LoginResult {
  * Authenticates an admin by email and password.
  *
  * Steps:
- *  1. Look up the admin by email.
- *  2. Compare the provided plain-text password with the stored bcrypt hash.
- *  3. If valid, issue a signed JWT containing the admin's identity.
+ *   1. Look up the admin record by email.
+ *   2. Compare the submitted password against the stored bcrypt hash.
+ *   3. On success, issue a signed JWT.
  *
- * A deliberately vague error ("Invalid credentials") is returned whether the
- * email does not exist or the password is wrong — this prevents user enumeration.
+ * A deliberately vague "Invalid credentials" error is returned whether the
+ * email does not exist or the password is wrong — prevents user enumeration.
  *
- * @param email    - The admin's email address (login username).
- * @param password - The plain-text password submitted via the login form.
- * @returns        A LoginResult containing the JWT and sanitized admin data.
+ * @param email    - Admin's email address (login username).
+ * @param password - Plain-text password submitted via the login form.
+ * @returns        JWT token and sanitized admin profile.
  * @throws AppError 401 if credentials are invalid.
  */
 export async function loginAdmin(
   email: string,
   password: string
 ): Promise<LoginResult> {
-  // Fetch the admin record — include password for comparison only
-  const admin = await prisma.admin.findUnique({
-    where: { email: email.toLowerCase().trim() },
+  // Fetch the admin record by email (returns undefined if not found)
+  const admin = await db.query.admins.findFirst({
+    where: (a, { eq }) => eq(a.email, email.toLowerCase().trim()),
   });
 
-  // Use a constant-time comparison even when admin is not found to prevent
-  // timing-based user enumeration (bcrypt.compare handles this correctly)
-  const passwordToCompare = admin?.password ?? "$2b$10$invalidhashplaceholder1234567890";
+  /**
+   * Always run bcrypt.compare, even when no admin was found.
+   * This prevents timing-based user enumeration — the response time is
+   * the same whether the email exists or not.
+   */
+  const passwordToCompare =
+    admin?.password ?? "$2b$10$invalidhashplaceholder1234567890";
   const isPasswordValid = await bcrypt.compare(password, passwordToCompare);
 
   if (!admin || !isPasswordValid) {
-    throw new AppError(
-      401,
-      "INVALID_CREDENTIALS",
-      "Invalid email or password."
-    );
+    throw new AppError(401, "INVALID_CREDENTIALS", "Invalid email or password.");
   }
 
-  // Build the JWT payload — keep it minimal (no sensitive data in tokens)
+  // Build a minimal JWT payload — no sensitive data inside tokens
   const payload: JwtPayload = {
     adminId: admin.id,
     email: admin.email,
     role: "ADMIN",
   };
 
-  // Sign the token with the application secret and configured expiry
   const token = jwt.sign(payload, env.JWT_SECRET, {
     expiresIn: env.JWT_EXPIRES_IN,
   } as jwt.SignOptions);
@@ -100,11 +97,11 @@ export async function loginAdmin(
 
 /**
  * Returns the profile of the currently authenticated admin.
- * Used by the GET /api/auth/me endpoint to verify a token is still valid
- * and to populate the frontend's user context on page load.
+ * Used by GET /api/auth/me to verify the token is still valid and to populate
+ * the frontend user context on page load.
  *
- * @param adminId - The admin's CUID extracted from the verified JWT payload.
- * @returns       Sanitized admin profile (no password).
+ * @param adminId - Admin CUID extracted from the verified JWT payload.
+ * @returns       Sanitized profile — no password field.
  * @throws AppError 404 if the admin record no longer exists.
  */
 export async function getAdminProfile(adminId: string): Promise<{
@@ -113,9 +110,9 @@ export async function getAdminProfile(adminId: string): Promise<{
   name: string;
   createdAt: Date;
 }> {
-  const admin = await prisma.admin.findUnique({
-    where: { id: adminId },
-    select: {
+  const admin = await db.query.admins.findFirst({
+    where: (a, { eq }) => eq(a.id, adminId),
+    columns: {
       id: true,
       email: true,
       name: true,

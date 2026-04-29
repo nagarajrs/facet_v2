@@ -58,7 +58,7 @@ export default function PricingModal({ plan, onSuccess, onClose }: PricingModalP
   const [price, setPrice] = useState(plan?.price ?? "0");
 
   /** ISO 4217 currency code. */
-  const [currency, setCurrency] = useState(plan?.currency ?? "USD");
+  const [currency, setCurrency] = useState(plan?.currency ?? "INR");
 
   /**
    * Maximum user seats as a string (empty = unlimited).
@@ -234,6 +234,7 @@ export default function PricingModal({ plan, onSuccess, onClose }: PricingModalP
                 <option value="EUR">EUR</option>
                 <option value="GBP">GBP</option>
                 <option value="AUD">AUD</option>
+                <option value="INR">INR</option>
               </select>
             </div>
           </div>

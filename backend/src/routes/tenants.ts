@@ -15,10 +15,11 @@
 
 import { Router } from "express";
 import { body, param } from "express-validator";
-import { TenantStatus } from "@prisma/client";
+import { TenantStatus } from "../db/schema";
 import {
   list,
   getById,
+  getAdmin,
   create,
   update,
   updateStatus,
@@ -29,7 +30,7 @@ import {
 const router = Router();
 
 /** Valid tenant status values used in request validation. */
-const VALID_STATUSES = Object.values(TenantStatus);
+const VALID_STATUSES: TenantStatus[] = ["ACTIVE", "SUSPENDED", "TRIAL", "INACTIVE"];
 
 // GET /api/tenants
 router.get("/", list);
@@ -39,6 +40,13 @@ router.get(
   "/:id",
   [param("id").notEmpty().withMessage("Tenant ID is required.")],
   getById
+);
+
+// GET /api/tenants/:id/admin
+router.get(
+  "/:id/admin",
+  [param("id").notEmpty().withMessage("Tenant ID is required.")],
+  getAdmin
 );
 
 // POST /api/tenants
@@ -142,6 +150,23 @@ router.put(
       .optional({ nullable: true })
       .matches(/^#[0-9A-Fa-f]{6}$/)
       .withMessage("Color code must be a valid 6-digit hex color (e.g. #1A2B3C)."),
+
+    body("adminUser.name")
+      .optional()
+      .trim()
+      .notEmpty()
+      .withMessage("Admin name cannot be empty."),
+
+    body("adminUser.email")
+      .optional()
+      .isEmail()
+      .withMessage("Admin email must be a valid email address.")
+      .normalizeEmail(),
+
+    body("adminUser.password")
+      .optional()
+      .isLength({ min: 8 })
+      .withMessage("Admin password must be at least 8 characters."),
   ],
   update
 );

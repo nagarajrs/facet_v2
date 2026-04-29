@@ -1,0 +1,29 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Inter font — self-hosted via system stack, no CDN requests */
+@layer base {
+  html {
+    font-family: Inter, system-ui, -apple-system, sans-serif;
+  }
+
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
+}
+
+/* Tenant primary colour is injected as a CSS variable on the <body> element.
+   Components use var(--color-primary) for primary-coloured elements. */
+:root {
+  --color-primary: #3b82f6; /* fallback blue — overridden by tenant config */
+}
+
+/* Suppress the browser's native password reveal button (Edge / IE).
+   We provide our own toggle so two icons must never appear simultaneously. */
+input[type="password"]::-ms-reveal,
+input[type="password"]::-ms-clear {
+  display: none;
+}

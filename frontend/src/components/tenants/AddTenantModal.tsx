@@ -22,6 +22,7 @@
 
 import { useState, FormEvent, ChangeEvent, useRef } from "react";
 import api from "@/lib/api";
+import { formatPrice } from "@/lib/utils";
 import {
   ApiSuccess,
   Tenant,
@@ -589,7 +590,7 @@ export default function AddTenantModal({
                   <option value="">— No plan (assign later) —</option>
                   {plans.map((plan) => (
                     <option key={plan.id} value={plan.id}>
-                      {plan.name} — ${plan.price}/mo
+                      {plan.name} — {formatPrice(plan.price, plan.currency)}/mo
                     </option>
                   ))}
                 </select>

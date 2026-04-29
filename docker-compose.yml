@@ -3,14 +3,15 @@
 # Local development environment for Facet v2.
 #
 # Services:
-#   postgres  – Local PostgreSQL database (mirrors AWS RDS in production).
-#   backend   – Express API server (Node.js + Prisma).
-#   frontend  – Next.js admin console.
+#   postgres    – Local PostgreSQL database (mirrors AWS RDS in production).
+#   backend     – Express API server (Node.js + Drizzle ORM).
+#   frontend    – Next.js admin console.
+#   tenant-app  – Next.js tenant portal.
 #
 # Usage:
-#   docker compose up --build        Start all services
-#   docker compose up postgres       Start only the database
-#   docker compose down -v           Stop and remove volumes
+#   docker compose up --build              Start all services
+#   docker compose up postgres backend     Start only API + DB
+#   docker compose down -v                 Stop and remove volumes (full wipe)
 # =============================================================================
 
 version: "3.9"
@@ -29,7 +30,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-facet_local_pass}
       POSTGRES_DB: ${POSTGRES_DB:-facet_db}
     ports:
-      # Expose to host so Prisma Studio / pgAdmin can connect locally.
+      # Expose to host so Drizzle Studio / pgAdmin can connect locally.
       - "5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
@@ -40,14 +41,12 @@ services:
       retries: 5
 
   # ── Backend (Express API) ──────────────────────────────────────────────────
-  # Runs the compiled TypeScript Express application.
-  # In development, source changes trigger a rebuild via ts-node-dev.
+  # Runs the Express application via ts-node-dev with hot-reloading.
   #
   # Startup sequence (command below):
-  #   1. prisma db push  — syncs schema.prisma directly to the DB (dev only;
-  #                        production uses `prisma migrate deploy` in the Dockerfile).
-  #   2. prisma db seed  — inserts default admin + pricing plans (idempotent via upsert).
-  #   3. npm run dev     — starts ts-node-dev with hot-reload.
+  #   1. drizzle-kit migrate — applies any pending SQL migrations from drizzle/migrations/
+  #   2. db:seed             — inserts default admin, pricing plans, roles (idempotent)
+  #   3. npm run dev         — starts ts-node-dev with hot-reload
   backend:
     build:
       context: ./backend
@@ -62,6 +61,7 @@ services:
       JWT_SECRET: ${JWT_SECRET:-change_this_secret_in_production}
       JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-8h}
       FRONTEND_URL: ${FRONTEND_URL:-http://localhost:3000}
+      TENANT_APP_URL: ${TENANT_APP_URL:-http://localhost:3002}
       # ── AWS S3 (tenant logo uploads) ────────────────────────────────────────
       # In local dev these should be real values pointing to a real bucket.
       # In production on ECS/EC2, the IAM role replaces the need for any keys;
@@ -72,20 +72,19 @@ services:
     ports:
       - "3001:3001"
     volumes:
-      # Mount source so ts-node-dev can watch for changes
+      # Mount source and migration files so hot-reload and migrations work
       - ./backend/src:/app/src
-      - ./backend/prisma:/app/prisma
+      - ./backend/drizzle:/app/drizzle
     depends_on:
       postgres:
         condition: service_healthy
     command: >
-      sh -c "npx prisma db push --accept-data-loss &&
-             npx prisma db seed &&
+      sh -c "npx drizzle-kit migrate &&
+             npx ts-node --transpile-only src/db/seed.ts &&
              npm run dev"
 
-  # ── Frontend (Next.js) ─────────────────────────────────────────────────────
-  # Runs the Next.js development server.
-  # Communicates with the backend via NEXT_PUBLIC_API_URL.
+  # ── Frontend — Admin Console (Next.js) ────────────────────────────────────
+  # Runs the Next.js admin console dev server.
   frontend:
     build:
       context: ./frontend
@@ -101,6 +100,29 @@ services:
     volumes:
       - ./frontend/src:/app/src
       - ./frontend/public:/app/public
+    depends_on:
+      - backend
+
+  # ── Tenant Portal (Next.js) ────────────────────────────────────────────────
+  # Runs the per-tenant Next.js portal dev server.
+  # Set TENANT_SLUG in your .env to point at the desired tenant.
+  tenant-app:
+    build:
+      context: ./tenant-app
+      dockerfile: Dockerfile
+      target: development
+    container_name: facet_tenant
+    restart: unless-stopped
+    environment:
+      NODE_ENV: development
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:3001}
+      NEXT_PUBLIC_TENANT_SLUG: ${TENANT_SLUG:-demo}
+      # Internal Docker URL for Next.js Server Component fetches (SSR)
+      BACKEND_URL: http://backend:3001
+    ports:
+      - "3002:3002"
+    volumes:
+      - ./tenant-app/src:/app/src
     depends_on:
       - backend
 

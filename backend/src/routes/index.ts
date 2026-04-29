@@ -18,11 +18,20 @@ import tenantRoutes from "./tenants";
 import pricingRoutes from "./pricing";
 import uploadRoutes from "./upload";
 import roleRoutes from "./roles";
+import templateRoutes from "./templates";
+import tenantPortalRoutes from "./tenantPortal";
+import { health } from "../controllers/healthController";
 import { requireAuth } from "../middleware/auth";
 import { AuthenticatedRequest } from "../types";
 
 /** Root router — mounted at /api in app.ts. */
 const router = Router();
+
+/**
+ * Health check — no authentication required.
+ * Returns DB latency and per-category API status for the admin monitoring page.
+ */
+router.get("/health", health);
 
 /**
  * Auth routes — partially public.
@@ -76,5 +85,24 @@ router.use(
     requireAuth(req as AuthenticatedRequest, res, next),
   roleRoutes
 );
+
+/**
+ * Template routes — all protected (admin JWT).
+ * Platform admins create/manage document folder structure templates.
+ */
+router.use(
+  "/templates",
+  (req: Request, res: Response, next: NextFunction) =>
+    requireAuth(req as AuthenticatedRequest, res, next),
+  templateRoutes
+);
+
+/**
+ * Tenant portal routes — mixed auth.
+ * Public: auth/login, config/:slug
+ * Protected by tenant JWT: users, projects (CRUD)
+ * Auth is applied per-route inside tenantPortal.ts.
+ */
+router.use("/tenant", tenantPortalRoutes);
 
 export default router;

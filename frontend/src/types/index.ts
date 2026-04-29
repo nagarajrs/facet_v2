@@ -144,6 +144,13 @@ export interface UpdateTenantPayload {
   logo?: string | null;
   /** Updated brand hex color. Pass null to remove. */
   colorCode?: string | null;
+  /** Optional admin credential update. Omit fields to leave unchanged. */
+  adminUser?: {
+    name?: string;
+    email?: string;
+    /** Leave blank to keep the current password unchanged. */
+    password?: string;
+  };
 }
 
 /**

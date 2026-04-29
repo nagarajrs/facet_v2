@@ -62,18 +62,24 @@ export const env = {
   /** JWT expiry duration (e.g. "8h", "1d"). */
   JWT_EXPIRES_IN: optionalEnv("JWT_EXPIRES_IN", "8h"),
 
-  /** Allowed CORS origin — the frontend container's URL. */
+  /** Allowed CORS origin — the admin console URL. */
   FRONTEND_URL: optionalEnv("FRONTEND_URL", "http://localhost:3000"),
 
-  // ── AWS S3 (tenant logo uploads) ──────────────────────────────────────────
-  // Authentication is handled by the IAM role attached to the container or
-  // container instance — no access keys are stored in environment variables.
+  /** Allowed CORS origin — the tenant portal URL. */
+  TENANT_APP_URL: optionalEnv("TENANT_APP_URL", "http://localhost:3002"),
+
+  // ── AWS S3 ────────────────────────────────────────────────────────────────
+  // Single bucket for all binary storage: tenant logos and project documents.
+  // Key layout:
+  //   logos/                                    → tenant logo images
+  //   tenant-{slug}/projects/{id}/              → project document files
+  // Authentication via IAM role — no access keys in env vars.
 
   /** AWS region that hosts the S3 bucket (e.g. "us-east-1"). */
-  AWS_REGION: requireEnv("AWS_REGION", "AWS region for S3 uploads"),
+  AWS_REGION: requireEnv("AWS_REGION", "AWS region for S3"),
 
-  /** Name of the S3 bucket used to store tenant logo images. */
-  AWS_S3_BUCKET: requireEnv("AWS_S3_BUCKET", "S3 bucket name for tenant logos"),
+  /** Name of the S3 bucket used for tenant logos and project documents. */
+  AWS_S3_BUCKET: requireEnv("AWS_S3_BUCKET", "S3 bucket name"),
 
   /**
    * AWS account ID — stored for reference and log context.

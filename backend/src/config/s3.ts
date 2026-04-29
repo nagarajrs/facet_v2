@@ -19,9 +19,9 @@ import { S3Client } from "@aws-sdk/client-s3";
 import { env } from "./env";
 
 /**
- * Shared S3Client instance configured for the region that holds the
- * tenant logo bucket. Import this wherever S3 operations are needed
- * rather than constructing a new client each time.
+ * Shared S3Client instance for all S3 operations (logos + project documents).
+ * Import this wherever S3 operations are needed rather than constructing a
+ * new client each time.
  */
 export const s3Client = new S3Client({
   /**

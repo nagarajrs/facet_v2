@@ -10,7 +10,7 @@ import { validationResult } from "express-validator";
 import * as tenantService from "../services/tenantService";
 import { AppError } from "../middleware/errorHandler";
 import { AuthenticatedRequest, ApiSuccess } from "../types";
-import { TenantStatus } from "@prisma/client";
+import { TenantStatus } from "../db/schema";
 
 /**
  * GET /api/tenants
@@ -188,6 +188,36 @@ export async function updateStatus(
       success: true,
       data: tenant,
       message: `Tenant status updated to ${status}.`,
+    };
+
+    res.status(200).json(response);
+  } catch (error) {
+    next(error);
+  }
+}
+
+/**
+ * GET /api/tenants/:id/admin
+ *
+ * Returns the admin user record (name + email only) for a tenant.
+ * Used by the Edit Tenant modal to pre-fill the admin credentials section.
+ *
+ * @param req  - Route param `id` is the tenant's primary key.
+ * @param res  - Returns { id, name, email } of the admin user.
+ * @param next - Forwards errors to the error handler.
+ */
+export async function getAdmin(
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  try {
+    const admin = await tenantService.getTenantAdmin(req.params.id);
+
+    const response: ApiSuccess<typeof admin> = {
+      success: true,
+      data: admin,
+      message: "Admin user retrieved.",
     };
 
     res.status(200).json(response);

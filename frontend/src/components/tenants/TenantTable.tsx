@@ -31,6 +31,12 @@ interface TenantTableProps {
 
   /** Called after any mutating action (status change, delete) to refresh data. */
   onRefresh: () => void;
+
+  /** Called when the admin clicks the firm name to open the detail panel. */
+  onView: (tenant: Tenant) => void;
+
+  /** Called when the admin clicks the Edit button on a row. */
+  onEdit: (tenant: Tenant) => void;
 }
 
 /**
@@ -54,7 +60,7 @@ const STATUS_OPTIONS: { label: string; value: TenantStatus }[] = [
  * @param tenants   - Array of tenant records to display.
  * @param onRefresh - Callback to reload the tenant list after mutations.
  */
-export default function TenantTable({ tenants, onRefresh }: TenantTableProps) {
+export default function TenantTable({ tenants, onRefresh, onView, onEdit }: TenantTableProps) {
   /**
    * ID of the tenant whose row is currently waiting for an API response.
    * Enables per-row loading states without blocking the rest of the table.
@@ -114,7 +120,7 @@ export default function TenantTable({ tenants, onRefresh }: TenantTableProps) {
         {/* Table header */}
         <thead className="bg-surface-50">
           <tr>
-            {["Firm", "Domain", "Email", "Status", "Plan", "Created", "Actions"].map((col) => (
+            {["Firm", "Domain", "Email", "Status", "Plan", "Created", "Actions"].map(col => (
               <th
                 key={col}
                 className="px-5 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider"
@@ -139,8 +145,11 @@ export default function TenantTable({ tenants, onRefresh }: TenantTableProps) {
 
                 {/* ── Firm ─────────────────────────────────────────────── */}
                 <td className="px-5 py-4">
-                  <div className="flex items-center gap-3">
-
+                  <button
+                    onClick={() => onView(tenant)}
+                    disabled={isLoading}
+                    className="flex items-center gap-3 text-left hover:opacity-80 transition disabled:opacity-40"
+                  >
                     {/* Logo thumbnail or initials placeholder */}
                     {tenant.logo ? (
                       <div className="relative w-9 h-9 flex-shrink-0 rounded-lg overflow-hidden border border-gray-200">
@@ -154,13 +163,10 @@ export default function TenantTable({ tenants, onRefresh }: TenantTableProps) {
                         />
                       </div>
                     ) : (
-                      /* Initials avatar — uses brand color if available */
                       <div
                         className="w-9 h-9 flex-shrink-0 rounded-lg flex items-center justify-center
                                    text-xs font-bold text-white"
-                        style={{
-                          backgroundColor: tenant.colorCode ?? "#6B7280",
-                        }}
+                        style={{ backgroundColor: tenant.colorCode ?? "#6B7280" }}
                         aria-hidden="true"
                       >
                         {tenant.name.charAt(0).toUpperCase()}
@@ -170,10 +176,9 @@ export default function TenantTable({ tenants, onRefresh }: TenantTableProps) {
                     {/* Name, slug, and optional color swatch */}
                     <div>
                       <div className="flex items-center gap-2">
-                        <p className="font-medium text-gray-900 text-sm leading-tight">
+                        <p className="font-medium text-gray-900 text-sm leading-tight hover:text-brand-600 transition">
                           {tenant.name}
                         </p>
-                        {/* Brand color dot — only shown when a color is set */}
                         {tenant.colorCode && (
                           <span
                             className="w-3 h-3 rounded-full border border-gray-200 flex-shrink-0"
@@ -185,7 +190,7 @@ export default function TenantTable({ tenants, onRefresh }: TenantTableProps) {
                       </div>
                       <p className="text-xs text-gray-400 mt-0.5">{tenant.slug}</p>
                     </div>
-                  </div>
+                  </button>
                 </td>
 
                 {/* ── Domain ───────────────────────────────────────────── */}
@@ -237,16 +242,27 @@ export default function TenantTable({ tenants, onRefresh }: TenantTableProps) {
                   {formatDate(tenant.createdAt)}
                 </td>
 
-                {/* ── Delete action ────────────────────────────────────── */}
+                {/* ── Actions: Edit + Delete ───────────────────────────── */}
                 <td className="px-5 py-4">
-                  <button
-                    onClick={() => handleDelete(tenant.id, tenant.name)}
-                    disabled={isLoading}
-                    className="text-xs text-red-500 hover:text-red-700 font-medium transition
-                               disabled:opacity-40 disabled:cursor-not-allowed"
-                  >
-                    Delete
-                  </button>
+                  <div className="flex items-center gap-3">
+                    <button
+                      onClick={() => onEdit(tenant)}
+                      disabled={isLoading}
+                      className="text-xs text-brand-600 hover:text-brand-800 font-medium transition
+                                 disabled:opacity-40 disabled:cursor-not-allowed"
+                    >
+                      Edit
+                    </button>
+                    <span className="text-gray-200 select-none">|</span>
+                    <button
+                      onClick={() => handleDelete(tenant.id, tenant.name)}
+                      disabled={isLoading}
+                      className="text-xs text-red-500 hover:text-red-700 font-medium transition
+                                 disabled:opacity-40 disabled:cursor-not-allowed"
+                    >
+                      Delete
+                    </button>
+                  </div>
                 </td>
 
               </tr>

@@ -12,14 +12,13 @@
 
 import { env } from "./config/env";
 import { createApp } from "./app";
-import { prisma } from "./config/database";
+import { closePool } from "./config/database";
 
 /** The configured Express application instance. */
 const app = createApp();
 
 /**
  * The HTTP server handle — kept in scope so gracefulShutdown can close it.
- * Using `http.Server` type is not strictly needed here since Express returns it.
  */
 const server = app.listen(env.PORT, () => {
   console.log(`✅ Facet backend running on port ${env.PORT} (${env.NODE_ENV})`);
@@ -29,21 +28,20 @@ const server = app.listen(env.PORT, () => {
  * Gracefully shuts down the server.
  *
  * Stops accepting new connections, waits for in-flight requests to complete,
- * then disconnects Prisma from the database. This gives containers a clean
- * exit on SIGTERM (sent by Docker / Kubernetes during deploys or scale-downs).
+ * then drains the pg connection pool. This gives containers a clean exit on
+ * SIGTERM (sent by Docker / Kubernetes during deploys or scale-downs).
  *
  * @param signal - The OS signal that triggered the shutdown (for logging).
  */
 async function gracefulShutdown(signal: string): Promise<void> {
   console.log(`\n⚠️  Received ${signal}. Shutting down gracefully...`);
 
-  // Stop accepting new connections
   server.close(async () => {
     console.log("🔌 HTTP server closed.");
 
-    // Disconnect Prisma to release the database connection pool
-    await prisma.$disconnect();
-    console.log("🗄️  Database connection closed.");
+    // Drain all pg connections back to the pool and close it
+    await closePool();
+    console.log("🗄️  Database connection pool closed.");
 
     process.exit(0);
   });
