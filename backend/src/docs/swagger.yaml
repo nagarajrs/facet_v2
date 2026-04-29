@@ -1,0 +1,983 @@
+openapi: "3.0.3"
+
+info:
+  title: Facet v2 Admin API
+  version: "1.0.0"
+  description: |
+    REST API for the Facet v2 admin console.
+    Allows Xovo Systems administrators to manage tenants and pricing plans.
+  contact:
+    name: Xovo Systems Engineering
+    email: engineering@xovosystems.com
+
+servers:
+  - url: http://localhost:3001/api
+    description: Local development
+  - url: https://api.facet.xovosystems.com/api
+    description: Production (placeholder — update when deployed)
+
+# ── Security ──────────────────────────────────────────────────────────────────
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: >
+        JWT obtained from POST /auth/login.
+        Include as: Authorization: Bearer <token>
+
+  # ── Reusable schemas ────────────────────────────────────────────────────────
+  schemas:
+
+    # Success envelope
+    ApiSuccess:
+      type: object
+      required: [success, data, message]
+      properties:
+        success:
+          type: boolean
+          example: true
+        data:
+          description: The response payload (varies per endpoint)
+        message:
+          type: string
+          example: "Operation successful."
+
+    # Error envelope
+    ApiError:
+      type: object
+      required: [success, error]
+      properties:
+        success:
+          type: boolean
+          example: false
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              example: "INVALID_CREDENTIALS"
+            message:
+              type: string
+              example: "Invalid email or password."
+
+    # Admin profile (no password)
+    Admin:
+      type: object
+      properties:
+        id:
+          type: string
+          example: "clxabc123"
+        email:
+          type: string
+          format: email
+          example: "admin@xovosystems.com"
+        name:
+          type: string
+          example: "Xovo Admin"
+        createdAt:
+          type: string
+          format: date-time
+
+    # Login response payload
+    LoginData:
+      type: object
+      properties:
+        token:
+          type: string
+          description: Signed JWT valid for 8 hours
+          example: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
+        admin:
+          $ref: "#/components/schemas/Admin"
+
+    # Tenant admin credentials (nested inside CreateTenant body)
+    TenantAdminInput:
+      type: object
+      required: [name, email, password]
+      properties:
+        name:
+          type: string
+          example: "Jane Smith"
+        email:
+          type: string
+          format: email
+          example: "jane@acmearchitects.com"
+        password:
+          type: string
+          minLength: 8
+          description: Temporary password — the admin should change it on first login.
+          example: "Temp@1234"
+
+    # Role record
+    Role:
+      type: object
+      properties:
+        id:
+          type: string
+          example: "clxrol123"
+        name:
+          type: string
+          example: "Project Manager"
+        description:
+          type: string
+          nullable: true
+          example: "Can create and manage projects and assign team members."
+        isSystem:
+          type: boolean
+          description: True for roles seeded by Xovo Systems — cannot be deleted via API.
+          example: true
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    # Tenant status enum
+    TenantStatus:
+      type: string
+      enum: [ACTIVE, SUSPENDED, TRIAL, INACTIVE]
+
+    # Pricing plan summary (nested inside Tenant)
+    PlanSummary:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        price:
+          type: string
+          example: "149.00"
+        currency:
+          type: string
+          example: "USD"
+
+    # Full Tenant record
+    Tenant:
+      type: object
+      properties:
+        id:
+          type: string
+          example: "clxten456"
+        name:
+          type: string
+          example: "Acme Architects"
+        slug:
+          type: string
+          example: "acme-architects"
+        email:
+          type: string
+          format: email
+          example: "contact@acmearchitects.com"
+        phone:
+          type: string
+          nullable: true
+          example: "+1 555 000 0000"
+        address:
+          type: string
+          nullable: true
+        logo:
+          type: string
+          nullable: true
+          description: >
+            Public URL of the firm's logo. Either an S3 URL returned by
+            POST /upload/logo, or any externally hosted image URL.
+          example: "https://logos-bucket.s3.us-east-1.amazonaws.com/tenants/logos/abc123.png"
+        domain:
+          type: string
+          description: Tenant's primary domain name (required, e.g. "acmearchitects.com").
+          example: "acmearchitects.com"
+        colorCode:
+          type: string
+          nullable: true
+          description: Brand hex color code. Must be a 6-digit hex (e.g. "#1A2B3C").
+          example: "#1A2B3C"
+        status:
+          $ref: "#/components/schemas/TenantStatus"
+        planId:
+          type: string
+          nullable: true
+        plan:
+          allOf:
+            - $ref: "#/components/schemas/PlanSummary"
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    # Full PricingPlan record
+    PricingPlan:
+      type: object
+      properties:
+        id:
+          type: string
+          example: "clxplan789"
+        name:
+          type: string
+          example: "Professional"
+        description:
+          type: string
+          nullable: true
+        price:
+          type: string
+          example: "149.00"
+        currency:
+          type: string
+          example: "USD"
+        maxUsers:
+          type: integer
+          nullable: true
+          example: 25
+        maxProjects:
+          type: integer
+          nullable: true
+          example: null
+        features:
+          type: array
+          items:
+            type: string
+          example: ["Unlimited projects", "Document management"]
+        isActive:
+          type: boolean
+        _count:
+          type: object
+          properties:
+            tenants:
+              type: integer
+              example: 3
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+# ── Default security for all protected routes ─────────────────────────────────
+security:
+  - BearerAuth: []
+
+# ── Paths ─────────────────────────────────────────────────────────────────────
+paths:
+
+  # ── Auth ────────────────────────────────────────────────────────────────────
+
+  /auth/login:
+    post:
+      tags: [Auth]
+      summary: Admin login
+      description: Authenticate with email and password. Returns a JWT on success.
+      security: []   # Public endpoint — no token required
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email:
+                  type: string
+                  format: email
+                  example: "admin@xovosystems.com"
+                password:
+                  type: string
+                  minLength: 6
+                  example: "Admin@Xovo2024!"
+      responses:
+        "200":
+          description: Login successful
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/LoginData"
+        "400":
+          description: Validation error (missing/invalid fields)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+
+  /auth/logout:
+    post:
+      tags: [Auth]
+      summary: Admin logout (stateless acknowledgement)
+      description: >
+        Stateless logout. The server cannot invalidate JWTs — the client
+        must discard the token from storage after calling this endpoint.
+      security: []
+      responses:
+        "200":
+          description: Logout acknowledged
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiSuccess"
+
+  /auth/me:
+    get:
+      tags: [Auth]
+      summary: Get current admin profile
+      description: Returns the profile of the authenticated admin. Used to verify token validity on page load.
+      responses:
+        "200":
+          description: Admin profile
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/Admin"
+        "401":
+          description: Missing or invalid token
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+
+  # ── Tenants ─────────────────────────────────────────────────────────────────
+
+  /tenants:
+    get:
+      tags: [Tenants]
+      summary: List tenants (paginated)
+      parameters:
+        - name: page
+          in: query
+          schema:
+            type: integer
+            default: 1
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 20
+            maximum: 100
+        - name: search
+          in: query
+          description: Filter by name, email, or slug (case-insensitive)
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Paginated tenant list
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          tenants:
+                            type: array
+                            items:
+                              $ref: "#/components/schemas/Tenant"
+                          total:
+                            type: integer
+
+    post:
+      tags: [Tenants]
+      summary: Create a new tenant
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, email]
+              properties:
+                name:
+                  type: string
+                  example: "Acme Architects"
+                email:
+                  type: string
+                  format: email
+                  example: "contact@acmearchitects.com"
+                phone:
+                  type: string
+                  example: "+1 555 000 0000"
+                address:
+                  type: string
+                planId:
+                  type: string
+                  description: CUID of the pricing plan to assign
+                logo:
+                  type: string
+                  description: >
+                    Public URL of the firm's logo. Upload first via POST /upload/logo
+                    to get an S3 URL, or provide any valid external image URL.
+                  example: "https://logos-bucket.s3.us-east-1.amazonaws.com/tenants/logos/abc.png"
+                domain:
+                  type: string
+                  description: Tenant's primary domain (e.g. "acmearchitects.com").
+                  example: "acmearchitects.com"
+                colorCode:
+                  type: string
+                  description: Brand hex color code — must be a 6-digit hex (e.g. "#1A2B3C").
+                  example: "#1A2B3C"
+                adminUser:
+                  $ref: "#/components/schemas/TenantAdminInput"
+      responses:
+        "201":
+          description: Tenant created
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/Tenant"
+        "400":
+          description: Validation error or invalid planId
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: Email already in use
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+
+  /tenants/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: Tenant CUID
+
+    get:
+      tags: [Tenants]
+      summary: Get a single tenant
+      responses:
+        "200":
+          description: Tenant record
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/Tenant"
+        "404":
+          description: Tenant not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+
+    put:
+      tags: [Tenants]
+      summary: Update a tenant (partial)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                email:
+                  type: string
+                  format: email
+                phone:
+                  type: string
+                address:
+                  type: string
+                planId:
+                  type: string
+                  nullable: true
+                logo:
+                  type: string
+                  nullable: true
+                  description: Updated logo URL. Pass null to remove.
+                domain:
+                  type: string
+                  nullable: true
+                  description: Updated primary domain. Pass null to remove.
+                colorCode:
+                  type: string
+                  nullable: true
+                  description: Updated brand hex color. Pass null to remove.
+      responses:
+        "200":
+          description: Updated tenant
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/Tenant"
+        "404":
+          description: Tenant not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+
+    delete:
+      tags: [Tenants]
+      summary: Delete a tenant
+      responses:
+        "204":
+          description: Tenant deleted
+        "404":
+          description: Tenant not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+
+  /tenants/{id}/status:
+    patch:
+      tags: [Tenants]
+      summary: Update tenant lifecycle status
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status:
+                  $ref: "#/components/schemas/TenantStatus"
+      responses:
+        "200":
+          description: Updated tenant
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/Tenant"
+
+  # ── Pricing ─────────────────────────────────────────────────────────────────
+
+  /pricing:
+    get:
+      tags: [Pricing]
+      summary: List pricing plans
+      parameters:
+        - name: includeInactive
+          in: query
+          schema:
+            type: boolean
+            default: false
+          description: Include deactivated plans
+      responses:
+        "200":
+          description: Array of pricing plans
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: "#/components/schemas/PricingPlan"
+
+    post:
+      tags: [Pricing]
+      summary: Create a pricing plan
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, price]
+              properties:
+                name:
+                  type: string
+                  example: "Professional"
+                description:
+                  type: string
+                price:
+                  type: number
+                  example: 149.00
+                currency:
+                  type: string
+                  default: "USD"
+                maxUsers:
+                  type: integer
+                  nullable: true
+                maxProjects:
+                  type: integer
+                  nullable: true
+                features:
+                  type: array
+                  items:
+                    type: string
+      responses:
+        "201":
+          description: Plan created
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/PricingPlan"
+        "409":
+          description: Plan name already exists
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+
+  /pricing/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+
+    get:
+      tags: [Pricing]
+      summary: Get a single pricing plan
+      responses:
+        "200":
+          description: Pricing plan
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/PricingPlan"
+        "404":
+          description: Plan not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+
+    put:
+      tags: [Pricing]
+      summary: Update a pricing plan (partial)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                description:
+                  type: string
+                price:
+                  type: number
+                currency:
+                  type: string
+                maxUsers:
+                  type: integer
+                  nullable: true
+                maxProjects:
+                  type: integer
+                  nullable: true
+                features:
+                  type: array
+                  items:
+                    type: string
+                isActive:
+                  type: boolean
+      responses:
+        "200":
+          description: Updated plan
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/PricingPlan"
+
+    delete:
+      tags: [Pricing]
+      summary: Hard-delete a pricing plan (blocked if tenants subscribed)
+      responses:
+        "204":
+          description: Plan deleted
+        "409":
+          description: Tenants are subscribed — use deactivate instead
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+
+  /pricing/{id}/deactivate:
+    patch:
+      tags: [Pricing]
+      summary: Soft-delete (deactivate) a pricing plan
+      description: >
+        Marks the plan as inactive. Existing tenant subscriptions are unaffected.
+        Deactivated plans no longer appear in the new-tenant plan selector.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Plan deactivated
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/PricingPlan"
+
+  # ── Roles ────────────────────────────────────────────────────────────────────
+
+  /roles:
+    get:
+      tags: [Roles]
+      summary: List all roles
+      description: Returns all roles ordered with system roles first, then alphabetically.
+      responses:
+        "200":
+          description: Array of roles
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: "#/components/schemas/Role"
+
+    post:
+      tags: [Roles]
+      summary: Create a custom role
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+                  maxLength: 100
+                  example: "Site Supervisor"
+                description:
+                  type: string
+                  maxLength: 500
+      responses:
+        "201":
+          description: Role created
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/Role"
+        "409":
+          description: Role name already exists
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+
+  /roles/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: Role CUID
+
+    get:
+      tags: [Roles]
+      summary: Get a single role
+      responses:
+        "200":
+          description: Role record
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/Role"
+        "404":
+          description: Role not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+
+    put:
+      tags: [Roles]
+      summary: Update a role (name or description)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  maxLength: 100
+                description:
+                  type: string
+                  maxLength: 500
+      responses:
+        "200":
+          description: Updated role
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/Role"
+        "404":
+          description: Role not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+
+    delete:
+      tags: [Roles]
+      summary: Delete a custom role (blocked for system roles)
+      responses:
+        "204":
+          description: Role deleted
+        "403":
+          description: System role cannot be deleted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: Role not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+
+  # ── Upload ───────────────────────────────────────────────────────────────────
+
+  /upload/logo:
+    post:
+      tags: [Upload]
+      summary: Upload a tenant logo image to S3
+      description: >
+        Accepts a single image file (JPEG, PNG, GIF, WebP, or SVG) up to 5 MB.
+        Stores it in the configured AWS S3 bucket using IAM role authentication
+        (no access keys) and returns the public URL.
+        Pass the returned URL as the `logo` field when creating or updating a tenant.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [logo]
+              properties:
+                logo:
+                  type: string
+                  format: binary
+                  description: Image file (JPEG, PNG, GIF, WebP, SVG — max 5 MB)
+      responses:
+        "200":
+          description: Upload successful — returns the public S3 URL
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          url:
+                            type: string
+                            description: Public S3 URL of the uploaded image
+                            example: "https://logos-bucket.s3.us-east-1.amazonaws.com/tenants/logos/abc123.png"
+        "400":
+          description: No file provided, invalid file type, or file exceeds 5 MB
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Missing or invalid JWT token
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"

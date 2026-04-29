@@ -1,0 +1,21 @@
+{
+  // TypeScript compiler configuration for the Facet backend.
+  // Targets Node.js 20 (LTS) with strict type checking enabled.
+  "compilerOptions": {
+    "target": "ES2020",                        // Node 20 supports ES2020 natively
+    "module": "commonjs",                      // CommonJS modules for Node.js compatibility
+    "lib": ["ES2020"],
+    "outDir": "./dist",                        // Compiled output directory
+    "rootDir": "./src",                        // Source root
+    "strict": true,                            // Enable all strict type checks
+    "esModuleInterop": true,                   // Allow default imports from CommonJS modules
+    "skipLibCheck": true,                      // Skip type checking of declaration files
+    "forceConsistentCasingInFileNames": true,
+    "resolveJsonModule": true,                 // Allow importing JSON files
+    "declaration": true,                       // Emit .d.ts files
+    "declarationMap": true,                    // Emit declaration source maps
+    "sourceMap": true                          // Emit JS source maps for debugging
+  },
+  "include": ["src/**/*"],
+  "exclude": ["node_modules", "dist"]
+}

@@ -1,0 +1,233 @@
+// =============================================================================
+// prisma/schema.prisma
+// Prisma schema for Facet v2 admin database.
+//
+// Tables managed here:
+//   Admin        – Xovo Systems internal admin users (not tenant users).
+//   Tenant       – Architectural firms subscribed to Facet.
+//   PricingPlan  – Subscription plans that can be assigned to tenants.
+//
+// Naming convention: PascalCase models → snake_case table names via @@map.
+// =============================================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ── Admin ─────────────────────────────────────────────────────────────────────
+// Represents a Xovo Systems internal administrator.
+// Admins can manage tenants and pricing plans via the admin console.
+// Future: authentication will be delegated to Xovo Systems SSO (see docs/sso-migration.md).
+model Admin {
+  /// Unique surrogate primary key (CUID for URL-safety).
+  id        String   @id @default(cuid())
+
+  /// Admin's work email address — used as login username.
+  email     String   @unique
+
+  /// bcrypt-hashed password. Plain-text passwords are never stored.
+  password  String
+
+  /// Admin's display name shown in the console header.
+  name      String
+
+  /// Timestamp of record creation (UTC).
+  createdAt DateTime @default(now()) @map("created_at")
+
+  /// Timestamp of last update (auto-managed by Prisma).
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("admins")
+}
+
+// ── TenantStatus ──────────────────────────────────────────────────────────────
+// Lifecycle states for a tenant (architectural firm).
+enum TenantStatus {
+  /// Firm is actively using the platform.
+  ACTIVE
+
+  /// Account is suspended (e.g. failed payment). Blocks login.
+  SUSPENDED
+
+  /// Account is on a free trial period.
+  TRIAL
+
+  /// Account has been deactivated (soft-delete).
+  INACTIVE
+}
+
+// ── Tenant ────────────────────────────────────────────────────────────────────
+// Represents one architectural firm (a single tenant in the multi-tenant system).
+// Each tenant is isolated: their project and people data will be scoped by tenantId.
+model Tenant {
+  /// Unique surrogate primary key.
+  id          String       @id @default(cuid())
+
+  /// Legal/display name of the architectural firm.
+  name        String
+
+  /// URL-safe unique identifier (e.g. "acme-architects").
+  /// Used to scope tenant resources and future subdomain routing.
+  slug        String       @unique
+
+  /// Primary contact email for the firm (billing/notifications).
+  email       String       @unique
+
+  /// Optional phone number for the firm.
+  phone       String?
+
+  /// Optional mailing address.
+  address     String?
+
+  /// Public URL of the firm's logo image.
+  /// Either an S3 URL (uploaded via POST /api/upload/logo) or an external URL.
+  logo        String?
+
+  /// Tenant's primary domain name (e.g. "acmearchitects.com").
+  /// Required — used for future subdomain routing and tenant identification.
+  domain      String
+
+  /// Brand hex color code (e.g. "#1A2B3C").
+  /// Used to personalise the tenant's future self-service portal.
+  colorCode   String?      @map("color_code")
+
+  /// Current lifecycle status of this tenant's account.
+  status      TenantStatus @default(TRIAL)
+
+  /// Foreign key to the pricing plan assigned to this tenant.
+  /// Nullable: a tenant may not yet have a plan assigned.
+  planId      String?      @map("plan_id")
+
+  /// The pricing plan this tenant is subscribed to.
+  plan        PricingPlan? @relation(fields: [planId], references: [id])
+
+  /// All users belonging to this tenant (staff of the architectural firm).
+  tenantUsers TenantUser[]
+
+  /// Timestamp of record creation (UTC).
+  createdAt   DateTime     @default(now()) @map("created_at")
+
+  /// Timestamp of last update.
+  updatedAt   DateTime     @updatedAt @map("updated_at")
+
+  @@map("tenants")
+}
+
+// ── TenantUser ────────────────────────────────────────────────────────────────
+// A user belonging to a specific tenant (an employee of the architectural firm).
+// The initial "Tenant Admin" is created automatically when the tenant is created.
+// Future: tenant admins will manage their own users via the tenant portal.
+model TenantUser {
+  /// Unique surrogate primary key.
+  id        String   @id @default(cuid())
+
+  /// Foreign key linking this user to their tenant (firm).
+  tenantId  String   @map("tenant_id")
+
+  /// The tenant this user belongs to. Cascade-delete removes users when the tenant is deleted.
+  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  /// The user's display name.
+  name      String
+
+  /// The user's login email (unique within the tenant).
+  email     String
+
+  /// bcrypt-hashed password. Never stored in plain text.
+  password  String
+
+  /// True for the primary tenant admin created at onboarding.
+  isAdmin   Boolean  @default(false) @map("is_admin")
+
+  /// Whether this user account is currently active.
+  isActive  Boolean  @default(true) @map("is_active")
+
+  /// Timestamp of record creation (UTC).
+  createdAt DateTime @default(now()) @map("created_at")
+
+  /// Timestamp of last update.
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  /// Email is unique per tenant — the same email can be used in different tenants.
+  @@unique([tenantId, email])
+
+  @@map("tenant_users")
+}
+
+// ── Role ──────────────────────────────────────────────────────────────────────
+// System-wide roles available to tenants for managing their staff.
+// System roles (isSystem = true) are seeded by Xovo Systems and cannot be deleted.
+// Tenant admins will assign roles to their users via the future tenant portal.
+model Role {
+  /// Unique surrogate primary key.
+  id          String   @id @default(cuid())
+
+  /// Role name — must be unique across all roles (e.g. "Project Manager").
+  name        String   @unique
+
+  /// Optional description explaining what this role allows.
+  description String?
+
+  /// True for roles created and managed by Xovo Systems (cannot be deleted via API).
+  isSystem    Boolean  @default(false) @map("is_system")
+
+  /// Timestamp of record creation (UTC).
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  /// Timestamp of last update.
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@map("roles")
+}
+
+// ── PricingPlan ───────────────────────────────────────────────────────────────
+// A subscription tier that can be assigned to tenants.
+// Examples: Starter ($49/mo), Professional ($149/mo), Enterprise ($299/mo).
+model PricingPlan {
+  /// Unique surrogate primary key.
+  id          String   @id @default(cuid())
+
+  /// Human-readable plan name shown to admins and (future) tenants.
+  name        String   @unique
+
+  /// Optional marketing description of the plan.
+  description String?
+
+  /// Monthly subscription price in the specified currency.
+  /// Stored as Decimal to avoid floating-point rounding errors.
+  price       Decimal  @db.Decimal(10, 2)
+
+  /// ISO 4217 currency code (default USD).
+  currency    String   @default("USD")
+
+  /// Maximum number of user seats allowed on this plan.
+  /// NULL means unlimited.
+  maxUsers    Int?     @map("max_users")
+
+  /// Maximum number of active projects allowed on this plan.
+  /// NULL means unlimited.
+  maxProjects Int?     @map("max_projects")
+
+  /// JSON array of feature strings describing what is included.
+  /// Example: ["Gantt charts", "Document management", "API access"]
+  features    Json     @default("[]")
+
+  /// Whether this plan is visible and assignable to new tenants.
+  isActive    Boolean  @default(true) @map("is_active")
+
+  /// Tenants currently subscribed to this plan.
+  tenants     Tenant[]
+
+  /// Timestamp of record creation (UTC).
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  /// Timestamp of last update.
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@map("pricing_plans")
+}

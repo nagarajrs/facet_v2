@@ -1,0 +1,110 @@
+# =============================================================================
+# docker-compose.yml
+# Local development environment for Facet v2.
+#
+# Services:
+#   postgres  – Local PostgreSQL database (mirrors AWS RDS in production).
+#   backend   – Express API server (Node.js + Prisma).
+#   frontend  – Next.js admin console.
+#
+# Usage:
+#   docker compose up --build        Start all services
+#   docker compose up postgres       Start only the database
+#   docker compose down -v           Stop and remove volumes
+# =============================================================================
+
+version: "3.9"
+
+services:
+
+  # ── PostgreSQL ─────────────────────────────────────────────────────────────
+  # Mirrors the AWS RDS instance used in production.
+  # Data is persisted in the named volume `postgres_data`.
+  postgres:
+    image: postgres:16-alpine
+    container_name: facet_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-facet}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-facet_local_pass}
+      POSTGRES_DB: ${POSTGRES_DB:-facet_db}
+    ports:
+      # Expose to host so Prisma Studio / pgAdmin can connect locally.
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-facet} -d ${POSTGRES_DB:-facet_db}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ── Backend (Express API) ──────────────────────────────────────────────────
+  # Runs the compiled TypeScript Express application.
+  # In development, source changes trigger a rebuild via ts-node-dev.
+  #
+  # Startup sequence (command below):
+  #   1. prisma db push  — syncs schema.prisma directly to the DB (dev only;
+  #                        production uses `prisma migrate deploy` in the Dockerfile).
+  #   2. prisma db seed  — inserts default admin + pricing plans (idempotent via upsert).
+  #   3. npm run dev     — starts ts-node-dev with hot-reload.
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+      target: development          # Use multi-stage 'development' target locally
+    container_name: facet_backend
+    restart: unless-stopped
+    environment:
+      NODE_ENV: development
+      PORT: 3001
+      DATABASE_URL: postgresql://${POSTGRES_USER:-facet}:${POSTGRES_PASSWORD:-facet_local_pass}@postgres:5432/${POSTGRES_DB:-facet_db}
+      JWT_SECRET: ${JWT_SECRET:-change_this_secret_in_production}
+      JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-8h}
+      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:3000}
+      # ── AWS S3 (tenant logo uploads) ────────────────────────────────────────
+      # In local dev these should be real values pointing to a real bucket.
+      # In production on ECS/EC2, the IAM role replaces the need for any keys;
+      # only the region, bucket name, and account ID are needed here.
+      AWS_REGION: ${AWS_REGION:-us-east-1}
+      AWS_S3_BUCKET: ${AWS_S3_BUCKET:-your-facet-logos-bucket-name}
+      AWS_ACCOUNT_ID: ${AWS_ACCOUNT_ID:-}
+    ports:
+      - "3001:3001"
+    volumes:
+      # Mount source so ts-node-dev can watch for changes
+      - ./backend/src:/app/src
+      - ./backend/prisma:/app/prisma
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: >
+      sh -c "npx prisma db push --accept-data-loss &&
+             npx prisma db seed &&
+             npm run dev"
+
+  # ── Frontend (Next.js) ─────────────────────────────────────────────────────
+  # Runs the Next.js development server.
+  # Communicates with the backend via NEXT_PUBLIC_API_URL.
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      target: development
+    container_name: facet_frontend
+    restart: unless-stopped
+    environment:
+      NODE_ENV: development
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:3001}
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./frontend/src:/app/src
+      - ./frontend/public:/app/public
+    depends_on:
+      - backend
+
+# ── Named Volumes ──────────────────────────────────────────────────────────
+volumes:
+  postgres_data:
+    driver: local

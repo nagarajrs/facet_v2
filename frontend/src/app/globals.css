@@ -1,0 +1,15 @@
+/* globals.css — Tailwind base directives and global resets */
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Smooth scrolling for the admin console */
+html {
+  scroll-behavior: smooth;
+}
+
+/* Remove default button appearance inconsistencies */
+button {
+  cursor: pointer;
+}
