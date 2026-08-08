@@ -4,6 +4,11 @@
  * Left-side navigation sidebar for the admin console dashboard.
  * Displays the Archline logo, navigation links, and a sign-out button.
  * Active route is highlighted using Next.js `usePathname`.
+ *
+ * Below the `lg` breakpoint this renders as an off-canvas drawer (state
+ * shared via SidebarContext with the per-page Header's hamburger toggle)
+ * instead of a permanently-visible column — at `lg:` and up it behaves
+ * exactly as before.
  */
 
 "use client";
@@ -12,6 +17,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { clearSession } from "@/lib/auth";
 import api from "@/lib/api";
+import { useSidebar } from "@/context/SidebarContext";
 
 /**
  * Shape of a single navigation item in the sidebar.
@@ -81,6 +87,9 @@ export default function Sidebar() {
   /** Next.js router used for post-logout redirect. */
   const router = useRouter();
 
+  /** Mobile drawer open/closed state, shared with Header's hamburger toggle. */
+  const { isOpen, close } = useSidebar();
+
   /**
    * Determines whether a nav item is the currently active route.
    *
@@ -108,7 +117,11 @@ export default function Sidebar() {
   }
 
   return (
-    <aside className="w-60 bg-surface-900 flex flex-col h-screen sticky top-0">
+    <aside
+      className={`w-60 bg-surface-900 flex flex-col h-screen
+        fixed inset-y-0 left-0 z-50 transform transition-transform duration-200 ease-in-out
+        ${isOpen ? "translate-x-0" : "-translate-x-full"} lg:static lg:translate-x-0`}
+    >
 
       {/* Logo / product name */}
       <div className="px-6 py-5 border-b border-surface-800">
@@ -122,6 +135,7 @@ export default function Sidebar() {
           <Link
             key={item.href}
             href={item.href}
+            onClick={close}
             className={`flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition
               ${
                 isActive(item.href)

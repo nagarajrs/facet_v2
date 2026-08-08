@@ -42,6 +42,7 @@ export default function DashboardLayout({
   const router = useRouter();
   const pathname = usePathname();
   const [showSignOut, setShowSignOut] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
 
   function handleSignOut() {
     clearAuth();
@@ -52,10 +53,21 @@ export default function DashboardLayout({
 
   return (
     <div className="flex min-h-screen">
-      <Sidebar onSignOut={() => setShowSignOut(true)} />
+      <Sidebar
+        onSignOut={() => setShowSignOut(true)}
+        isOpen={sidebarOpen}
+        onClose={() => setSidebarOpen(false)}
+      />
+
+      {sidebarOpen && (
+        <div
+          className="fixed inset-0 bg-black/40 z-40 lg:hidden"
+          onClick={() => setSidebarOpen(false)}
+        />
+      )}
 
       <div className="flex flex-col flex-1 min-w-0">
-        <Header title={title} />
+        <Header title={title} onMenuClick={() => setSidebarOpen(true)} />
         <main className="flex-1 overflow-auto p-6">{children}</main>
       </div>
 

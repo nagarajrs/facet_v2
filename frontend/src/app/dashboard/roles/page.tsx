@@ -112,7 +112,7 @@ export default function RolesPage() {
         </div>
 
         {/* ── Toolbar ─────────────────────────────────────────────────────── */}
-        <div className="flex items-center justify-between gap-4">
+        <div className="flex items-center justify-between gap-4 flex-wrap">
 
           {/* Role counts summary */}
           {!loading && (

@@ -6,7 +6,7 @@
  * global CSS (Tailwind base styles).
  */
 
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import "./globals.css";
 
 /**
@@ -19,6 +19,12 @@ export const metadata: Metadata = {
     template: "%s | Archline Admin",
   },
   description: "Archline admin console — manage tenants and pricing",
+};
+
+/** Ensures mobile browsers render at the true device width instead of a scaled-down desktop layout. */
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
 };
 
 /**

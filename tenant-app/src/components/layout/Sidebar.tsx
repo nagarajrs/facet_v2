@@ -3,9 +3,13 @@
 /**
  * src/components/layout/Sidebar.tsx
  *
- * Fixed left navigation sidebar for the tenant portal.
+ * Left navigation sidebar for the tenant portal.
  * Shows tenant logo, nav links with icons, and a sign-out button at the bottom.
  * Active route is highlighted with the tenant's primary colour accent.
+ *
+ * Below the `lg` breakpoint this renders as an off-canvas drawer (controlled
+ * by `isOpen`/`onClose`, owned by dashboard/layout.tsx) instead of a
+ * permanently-visible column — at `lg:` and up it behaves exactly as before.
  */
 
 import Link from "next/link";
@@ -25,6 +29,10 @@ import { useTenant } from "@/context/TenantContext";
 
 interface SidebarProps {
   onSignOut: () => void;
+  /** Whether the mobile drawer is open. Ignored at `lg:` and up. */
+  isOpen?: boolean;
+  /** Called when the drawer should close (nav link clicked, backdrop clicked). */
+  onClose?: () => void;
 }
 
 const NAV_ITEMS = [
@@ -37,7 +45,7 @@ const NAV_ITEMS = [
   { href: "/dashboard/timeline", label: "Timeline", Icon: CalendarDays },
 ];
 
-export default function Sidebar({ onSignOut }: SidebarProps) {
+export default function Sidebar({ onSignOut, isOpen = false, onClose }: SidebarProps) {
   const pathname = usePathname();
   const { config } = useTenant();
 
@@ -46,7 +54,11 @@ export default function Sidebar({ onSignOut }: SidebarProps) {
   }
 
   return (
-    <aside className="flex flex-col w-60 min-h-screen bg-slate-900 text-slate-300 shrink-0">
+    <aside
+      className={`flex flex-col w-60 h-screen bg-slate-900 text-slate-300 shrink-0
+        fixed inset-y-0 left-0 z-50 transform transition-transform duration-200 ease-in-out
+        ${isOpen ? "translate-x-0" : "-translate-x-full"} lg:static lg:translate-x-0`}
+    >
       {/* Logo / Tenant name */}
       <div className="flex items-center gap-3 px-5 py-5 border-b border-slate-800">
         {config.logo ? (
@@ -78,6 +90,7 @@ export default function Sidebar({ onSignOut }: SidebarProps) {
             <Link
               key={href}
               href={href}
+              onClick={onClose}
               className={`relative flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors group ${
                 active
                   ? "bg-slate-800 text-white"

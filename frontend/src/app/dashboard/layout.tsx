@@ -13,6 +13,7 @@
 
 import Sidebar from "@/components/layout/Sidebar";
 import Watermark from "@/components/layout/Watermark";
+import { SidebarProvider } from "@/context/SidebarContext";
 
 /**
  * DashboardLayout wraps every page under /dashboard/* with the
@@ -27,19 +28,21 @@ export default function DashboardLayout({
   children: React.ReactNode;
 }) {
   return (
-    <div className="flex h-screen overflow-hidden bg-surface-100">
+    <SidebarProvider>
+      <div className="flex h-screen overflow-hidden bg-surface-100">
 
-      {/* Left-side navigation */}
-      <Sidebar />
+        {/* Left-side navigation */}
+        <Sidebar />
 
-      {/* Main content area — scrollable independently of the sidebar */}
-      <main className="flex-1 flex flex-col overflow-y-auto">
-        {children}
-      </main>
+        {/* Main content area — scrollable independently of the sidebar */}
+        <main className="flex-1 flex flex-col overflow-y-auto min-w-0">
+          {children}
+        </main>
 
-      {/* Fixed bottom-right Xovo Systems watermark */}
-      <Watermark />
+        {/* Fixed bottom-right Xovo Systems watermark */}
+        <Watermark />
 
-    </div>
+      </div>
+    </SidebarProvider>
   );
 }

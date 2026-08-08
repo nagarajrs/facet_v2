@@ -606,6 +606,9 @@ export default function DocumentsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>("members");
+  // Below `lg`, the folder-tree panel is an off-canvas drawer instead of a
+  // permanently-visible column — toggled by a button in the main toolbar.
+  const [folderPanelOpen, setFolderPanelOpen] = useState(false);
 
   const [availableTags, setAvailableTags] = useState<DocumentTag[]>([]);
 
@@ -667,6 +670,7 @@ export default function DocumentsPage() {
   function handleSelectFolder(id: string) {
     setSelectedFolderId(id);
     if (canAdmin) setSidebarTab("permissions");
+    setFolderPanelOpen(false);
   }
 
   async function handleApplyTemplate() {
@@ -809,9 +813,21 @@ export default function DocumentsPage() {
   ];
 
   return (
-    <div className="-m-6 flex h-[calc(100vh-4rem)]">
+    <div className="-m-6 flex h-[calc(100vh-4rem)] relative">
+      {/* Drawer backdrop — only meaningful below `lg`, where the folder panel is off-canvas */}
+      {folderPanelOpen && (
+        <div
+          className="fixed inset-0 bg-black/40 z-30 lg:hidden"
+          onClick={() => setFolderPanelOpen(false)}
+        />
+      )}
+
       {/* ── Sidebar ─────────────────────────────────────────────────────────── */}
-      <div className="w-64 border-r border-slate-200 flex flex-col bg-white overflow-hidden">
+      <div
+        className={`w-64 border-r border-slate-200 flex flex-col bg-white overflow-hidden
+          fixed inset-y-0 left-0 z-40 transform transition-transform duration-200 ease-in-out
+          ${folderPanelOpen ? "translate-x-0" : "-translate-x-full"} lg:static lg:translate-x-0`}
+      >
         <div className="flex items-center gap-2 px-3 py-3 border-b border-slate-100">
           <button onClick={() => router.back()} className="text-slate-400 hover:text-slate-700">
             <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
@@ -842,7 +858,7 @@ export default function DocumentsPage() {
                 ? "bg-brand-50 text-brand-700 font-medium"
                 : "text-slate-600 hover:bg-slate-50"
             }`}
-            onClick={() => { setSelectedFolderId(null); setSidebarTab("members"); }}
+            onClick={() => { setSelectedFolderId(null); setSidebarTab("members"); setFolderPanelOpen(false); }}
           >
             <svg className="w-4 h-4 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
               <path strokeLinecap="round" strokeLinejoin="round" d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z" />
@@ -896,9 +912,18 @@ export default function DocumentsPage() {
       </div>
 
       {/* ── Main ─────────────────────────────────────────────────────────────── */}
-      <div className="flex-1 flex flex-col overflow-hidden">
+      <div className="flex-1 flex flex-col overflow-hidden min-w-0">
         {/* Toolbar */}
         <div className="flex items-center gap-2 px-5 py-3 border-b border-slate-200 bg-white">
+          <button
+            onClick={() => setFolderPanelOpen(true)}
+            className="lg:hidden text-slate-500 hover:text-slate-700 -ml-1 p-1"
+            aria-label="Open folders panel"
+          >
+            <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M4 6h16M4 12h16M4 18h16" />
+            </svg>
+          </button>
           <p className="text-sm text-slate-500 flex-1">
             {selectedFolderId
               ? (folders.find((f) => f.id === selectedFolderId)?.name ?? "Folder")
@@ -957,7 +982,7 @@ export default function DocumentsPage() {
         )}
 
         {/* File table */}
-        <div className="flex-1 overflow-y-auto">
+        <div className="flex-1 overflow-y-auto overflow-x-auto">
           {loading ? (
             <div className="flex items-center justify-center h-32">
               <div className="w-6 h-6 border-2 border-brand-500 border-t-transparent rounded-full animate-spin" />

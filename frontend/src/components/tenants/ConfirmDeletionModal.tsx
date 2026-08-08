@@ -69,7 +69,7 @@ export default function ConfirmDeletionModal({ tenant, action, onClose, onSucces
     <div className="fixed inset-0 z-50 flex items-center justify-center">
       <div className="absolute inset-0 bg-black/40" onClick={onClose} aria-hidden="true" />
 
-      <div className="relative bg-white rounded-2xl shadow-xl w-full max-w-md mx-4 p-6">
+      <div className="relative bg-white rounded-2xl shadow-xl w-full max-w-md mx-4 p-6 max-h-[90vh] overflow-y-auto">
         <h2 className="text-base font-semibold text-gray-900 mb-2">{copy.title}</h2>
         <p className="text-sm text-gray-500 mb-4">{copy.body}</p>
 

@@ -201,7 +201,7 @@ export default function MonitoringPage() {
       <div className="p-6 space-y-5">
 
         {/* Toolbar */}
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between flex-wrap gap-y-2">
           <div className="text-sm text-gray-500">
             {lastChecked
               ? `Last checked: ${lastChecked.toLocaleTimeString("en-IN")}`

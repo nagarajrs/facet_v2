@@ -356,7 +356,7 @@ export default function TemplatesPage() {
 
       <div className="flex flex-1 overflow-hidden">
         {/* Template list */}
-        <div className={`flex flex-col ${selected ? "w-96" : "flex-1"} border-r border-surface-200 bg-white transition-all`}>
+        <div className={`flex flex-col ${selected ? "hidden lg:flex lg:w-96" : "flex-1"} border-r border-surface-200 bg-white transition-all`}>
           {/* Toolbar */}
           <div className="flex items-center justify-between px-5 py-3 border-b border-surface-100">
             <p className="text-sm text-surface-500">{templates.length} template{templates.length !== 1 ? "s" : ""}</p>

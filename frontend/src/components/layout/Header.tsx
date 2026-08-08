@@ -3,12 +3,17 @@
  *
  * Top header bar rendered inside the dashboard layout.
  * Displays the current page title and the authenticated admin's name.
+ * Below the `lg` breakpoint, also renders a hamburger button (and the
+ * drawer's backdrop) since this component is mounted independently on
+ * every page rather than inside the shared dashboard layout — see
+ * SidebarContext for how state is shared with Sidebar.tsx.
  */
 
 "use client";
 
 import { useEffect, useState } from "react";
 import { getAdminProfile } from "@/lib/auth";
+import { useSidebar } from "@/context/SidebarContext";
 import { Admin } from "@/types";
 
 /**
@@ -35,6 +40,9 @@ export default function Header({ title }: HeaderProps) {
    */
   const [admin, setAdmin] = useState<Admin | null>(null);
 
+  /** Mobile drawer open/closed state, shared with Sidebar.tsx. */
+  const { isOpen, toggle, close } = useSidebar();
+
   // Read from cookie on mount (client-side only)
   useEffect(() => {
     setAdmin(getAdminProfile());
@@ -56,10 +64,30 @@ export default function Header({ title }: HeaderProps) {
   }
 
   return (
-    <header className="h-16 bg-white border-b border-gray-200 flex items-center justify-between px-6 flex-shrink-0">
+    <>
+      {/* Drawer backdrop — only meaningful below `lg`, where Sidebar is off-canvas */}
+      {isOpen && (
+        <div
+          className="fixed inset-0 bg-black/40 z-40 lg:hidden"
+          onClick={close}
+        />
+      )}
 
-      {/* Page title */}
-      <h2 className="text-lg font-semibold text-gray-900">{title}</h2>
+      <header className="h-16 bg-white border-b border-gray-200 flex items-center justify-between px-4 sm:px-6 flex-shrink-0">
+
+        {/* Hamburger toggle + page title */}
+        <div className="flex items-center gap-3">
+          <button
+            onClick={toggle}
+            className="lg:hidden text-gray-500 hover:text-gray-700 -ml-1 p-1"
+            aria-label="Open navigation menu"
+          >
+            <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M4 6h16M4 12h16M4 18h16" />
+            </svg>
+          </button>
+          <h2 className="text-lg font-semibold text-gray-900">{title}</h2>
+        </div>
 
       {/* Admin info */}
       {admin && (
@@ -79,6 +107,7 @@ export default function Header({ title }: HeaderProps) {
         </div>
       )}
 
-    </header>
+      </header>
+    </>
   );
 }
