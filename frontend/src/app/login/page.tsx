@@ -82,7 +82,7 @@ export default function LoginPage() {
 
         {/* Branding */}
         <div className="text-center mb-8">
-          <h1 className="text-3xl font-bold text-white tracking-tight">Facet</h1>
+          <h1 className="text-3xl font-bold text-white tracking-tight">Archline</h1>
           <p className="text-surface-200 mt-1 text-sm">Xovo Systems · Admin Console</p>
         </div>
 

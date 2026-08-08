@@ -49,7 +49,9 @@ export function getTenantStatusColor(status: string): string {
     ACTIVE: "bg-green-100 text-green-800",
     TRIAL: "bg-blue-100 text-blue-800",
     SUSPENDED: "bg-red-100 text-red-800",
-    INACTIVE: "bg-gray-100 text-gray-600",
+    INACTIVE: "bg-gray-100 text-gray-600", // deprecated, kept for legacy/in-flight rows
+    PENDING_DELETION: "bg-amber-100 text-amber-800",
+    DELETED: "bg-gray-200 text-gray-500",
   };
   return colors[status] ?? "bg-gray-100 text-gray-600";
 }

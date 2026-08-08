@@ -1,6 +1,6 @@
 # =============================================================================
 # docker-compose.yml
-# Local development environment for Facet v2.
+# Local development environment for Archline.
 #
 # Services:
 #   postgres    – Local PostgreSQL database (mirrors AWS RDS in production).
@@ -23,19 +23,19 @@ services:
   # Data is persisted in the named volume `postgres_data`.
   postgres:
     image: postgres:16-alpine
-    container_name: facet_postgres
+    container_name: archline_postgres
     restart: unless-stopped
     environment:
-      POSTGRES_USER: ${POSTGRES_USER:-facet}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-facet_local_pass}
-      POSTGRES_DB: ${POSTGRES_DB:-facet_db}
+      POSTGRES_USER: ${POSTGRES_USER:-archline}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-archline_local_pass}
+      POSTGRES_DB: ${POSTGRES_DB:-archline_db}
     ports:
       # Expose to host so Drizzle Studio / pgAdmin can connect locally.
       - "5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-facet} -d ${POSTGRES_DB:-facet_db}"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-archline} -d ${POSTGRES_DB:-archline_db}"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -52,12 +52,12 @@ services:
       context: ./backend
       dockerfile: Dockerfile
       target: development          # Use multi-stage 'development' target locally
-    container_name: facet_backend
+    container_name: archline_backend
     restart: unless-stopped
     environment:
       NODE_ENV: development
       PORT: 3001
-      DATABASE_URL: postgresql://${POSTGRES_USER:-facet}:${POSTGRES_PASSWORD:-facet_local_pass}@postgres:5432/${POSTGRES_DB:-facet_db}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-archline}:${POSTGRES_PASSWORD:-archline_local_pass}@postgres:5432/${POSTGRES_DB:-archline_db}
       JWT_SECRET: ${JWT_SECRET:-change_this_secret_in_production}
       JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-8h}
       FRONTEND_URL: ${FRONTEND_URL:-http://localhost:3000}
@@ -67,8 +67,14 @@ services:
       # In production on ECS/EC2, the IAM role replaces the need for any keys;
       # only the region, bucket name, and account ID are needed here.
       AWS_REGION: ${AWS_REGION:-us-east-1}
-      AWS_S3_BUCKET: ${AWS_S3_BUCKET:-your-facet-logos-bucket-name}
+      AWS_S3_BUCKET: ${AWS_S3_BUCKET:-your-archline-logos-bucket-name}
       AWS_ACCOUNT_ID: ${AWS_ACCOUNT_ID:-}
+      # Explicit credentials for local dev — leave empty in production (IAM role is used instead)
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+      # Email / SMS
+      SES_FROM_EMAIL: ${SES_FROM_EMAIL:-noreply@archline.dev}
+      SNS_SENDER_ID: ${SNS_SENDER_ID:-Archline}
     ports:
       - "3001:3001"
     volumes:
@@ -90,7 +96,7 @@ services:
       context: ./frontend
       dockerfile: Dockerfile
       target: development
-    container_name: facet_frontend
+    container_name: archline_frontend
     restart: unless-stopped
     environment:
       NODE_ENV: development
@@ -111,7 +117,7 @@ services:
       context: ./tenant-app
       dockerfile: Dockerfile
       target: development
-    container_name: facet_tenant
+    container_name: archline_tenant
     restart: unless-stopped
     environment:
       NODE_ENV: development

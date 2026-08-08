@@ -8,13 +8,17 @@
  */
 
 import Link from "next/link";
-import { Pencil, Trash2, MapPin, Calendar, IndianRupee, FolderOpen } from "lucide-react";
+import { Pencil, Trash2, MapPin, Calendar, IndianRupee, FolderOpen, Users } from "lucide-react";
+import { getStoredUser } from "@/lib/auth";
+import { canManageBudgetAccess } from "@/types";
+import BudgetValue from "./BudgetValue";
 import type { Project } from "@/types";
 
 interface ProjectCardProps {
   project: Project;
   onEdit: (project: Project) => void;
   onDelete: (project: Project) => void;
+  onManageBudgetAccess: (project: Project) => void;
 }
 
 function formatDate(iso: string | null): string {
@@ -32,7 +36,8 @@ function progressColor(pct: number): string {
   return "#ef4444";
 }
 
-export default function ProjectCard({ project, onEdit, onDelete }: ProjectCardProps) {
+export default function ProjectCard({ project, onEdit, onDelete, onManageBudgetAccess }: ProjectCardProps) {
+  const currentUser = getStoredUser();
   const done = project.tasksDone ?? 0;
   const total = project.tasksTotal ?? 0;
   const pct = total > 0 ? Math.round((done / total) * 100) : 0;
@@ -60,6 +65,15 @@ export default function ProjectCard({ project, onEdit, onDelete }: ProjectCardPr
             >
               <FolderOpen className="w-3.5 h-3.5" />
             </Link>
+            {canManageBudgetAccess(currentUser, project) && (
+              <button
+                onClick={() => onManageBudgetAccess(project)}
+                className="p-1.5 rounded-lg text-gray-400 hover:text-emerald-600 hover:bg-emerald-50 transition-colors"
+                title="Budget access"
+              >
+                <Users className="w-3.5 h-3.5" />
+              </button>
+            )}
             <button
               onClick={() => onEdit(project)}
               className="p-1.5 rounded-lg text-gray-400 hover:text-blue-600 hover:bg-blue-50 transition-colors"
@@ -88,14 +102,13 @@ export default function ProjectCard({ project, onEdit, onDelete }: ProjectCardPr
               <span className="truncate">{project.location}</span>
             </div>
           )}
-          {project.budget && (
-            <div className="flex items-center gap-1.5">
-              <IndianRupee className="w-3.5 h-3.5 shrink-0" />
-              <span>
-                {parseFloat(project.budget).toFixed(2)} Cr
-              </span>
-            </div>
-          )}
+          <div className="flex items-center gap-1.5">
+            <IndianRupee className="w-3.5 h-3.5 shrink-0" />
+            <BudgetValue
+              project={project}
+              formatted={project.budget ? `${parseFloat(project.budget).toFixed(2)} Cr` : "—"}
+            />
+          </div>
           {project.handoverDate && (
             <div className="flex items-center gap-1.5">
               <Calendar className="w-3.5 h-3.5 shrink-0" />

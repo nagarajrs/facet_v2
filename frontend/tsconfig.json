@@ -1,5 +1,5 @@
 {
-  // TypeScript compiler config for the Facet frontend (Next.js 14).
+  // TypeScript compiler config for the Archline frontend (Next.js 14).
   "compilerOptions": {
     "target": "ES2017",
     "lib": ["dom", "dom.iterable", "esnext"],

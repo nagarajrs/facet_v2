@@ -227,21 +227,82 @@ export async function getAdmin(
 }
 
 /**
- * DELETE /api/tenants/:id
+ * POST /api/tenants/:id/request-deletion
  *
- * Permanently deletes a tenant record.
+ * SUSPENDED → PENDING_DELETION. Requires the operator to type the tenant's
+ * exact slug in the body to confirm. Starts the 30-day grace period.
  *
- * @param req  - Route param `id` is the tenant's CUID.
- * @param res  - Returns HTTP 204 No Content on success.
- * @param next - Forwards errors to the error handler.
+ * Body: { slug: string }
  */
-export async function remove(
+export async function requestDeletion(
   req: AuthenticatedRequest,
   res: Response,
   next: NextFunction
 ): Promise<void> {
   try {
-    await tenantService.deleteTenant(req.params.id);
+    const errors = validationResult(req);
+    if (!errors.isEmpty()) {
+      return next(new AppError(400, "VALIDATION_ERROR", errors.array()[0].msg as string));
+    }
+
+    const tenant = await tenantService.enterPendingDeletion(
+      req.params.id,
+      req.body.slug,
+      req.admin!.adminId
+    );
+
+    res.status(200).json({ success: true, data: tenant, message: "Tenant scheduled for deletion." });
+  } catch (error) {
+    next(error);
+  }
+}
+
+/**
+ * POST /api/tenants/:id/cancel-deletion
+ *
+ * PENDING_DELETION → SUSPENDED. No extra confirmation required.
+ */
+export async function cancelDeletion(
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  try {
+    const tenant = await tenantService.cancelPendingDeletion(req.params.id, req.admin!.adminId);
+    res.status(200).json({ success: true, data: tenant, message: "Deletion cancelled." });
+  } catch (error) {
+    next(error);
+  }
+}
+
+/**
+ * POST /api/tenants/:id/purge
+ *
+ * Executes the actual purge (drops the tenant's Postgres schema + deletes
+ * its S3 objects), tombstoning the tenants row as DELETED. Requires the
+ * operator to type the tenant's exact slug to confirm. Normally requires the
+ * tenant to be PENDING_DELETION with its 30-day grace period elapsed
+ * (readyToPurge); pass skipGracePeriod: true for the GDPR erasure fast lane.
+ *
+ * Body: { slug: string, skipGracePeriod?: boolean, reason?: string }
+ */
+export async function purge(
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  try {
+    const errors = validationResult(req);
+    if (!errors.isEmpty()) {
+      return next(new AppError(400, "VALIDATION_ERROR", errors.array()[0].msg as string));
+    }
+
+    await tenantService.purgeTenant(req.params.id, req.body.slug, {
+      skipGracePeriod: req.body.skipGracePeriod === true,
+      reason: req.body.reason,
+      actorAdminId: req.admin!.adminId,
+    });
+
     res.status(204).send();
   } catch (error) {
     next(error);

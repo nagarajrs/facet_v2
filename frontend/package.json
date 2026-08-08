@@ -1,7 +1,7 @@
 {
-  "name": "facet-frontend",
+  "name": "archline-frontend",
   "version": "1.0.0",
-  "description": "Facet v2 Admin Console — Next.js 15 + TypeScript + Tailwind CSS",
+  "description": "Archline Admin Console — Next.js 15 + TypeScript + Tailwind CSS",
   "private": true,
   "scripts": {
     "dev": "next dev -p 3000",

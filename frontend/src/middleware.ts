@@ -17,7 +17,7 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 
 /** Name of the cookie set by src/lib/auth.ts after a successful login. */
-const TOKEN_COOKIE = "facet_admin_token";
+const TOKEN_COOKIE = "archline_admin_token";
 
 /**
  * Next.js middleware function.

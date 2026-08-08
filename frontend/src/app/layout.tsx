@@ -15,10 +15,10 @@ import "./globals.css";
  */
 export const metadata: Metadata = {
   title: {
-    default: "Facet Admin — Xovo Systems",
-    template: "%s | Facet Admin",
+    default: "Archline Admin — Xovo Systems",
+    template: "%s | Archline Admin",
   },
-  description: "Facet v2 admin console — manage tenants and pricing",
+  description: "Archline admin console — manage tenants and pricing",
 };
 
 /**

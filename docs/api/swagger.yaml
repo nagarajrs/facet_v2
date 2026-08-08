@@ -12,10 +12,10 @@
 openapi: "3.0.3"
 
 info:
-  title: Facet v2 API
+  title: Archline API
   version: "1.0.0"
   description: |
-    REST API for the Facet v2 platform.
+    REST API for the Archline platform.
 
     **Admin Console API** (`/api/auth/*`, `/api/tenants/*`, `/api/pricing/*`, `/api/roles/*`, `/api/upload/*`, `/api/templates/*`)
     — Used by Xovo Systems administrators to manage tenants, pricing plans, roles, and document templates.
@@ -33,8 +33,8 @@ info:
 servers:
   - url: http://localhost:3001/api
     description: Local development
-  - url: https://api.facet.xovosystems.com/api
-    description: Production (placeholder — update when deployed)
+  - url: https://api.archline.dev/api
+    description: Production
 
 # ── Security ──────────────────────────────────────────────────────────────────
 components:

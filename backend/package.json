@@ -1,7 +1,7 @@
 {
-  "name": "facet-backend",
+  "name": "archline-backend",
   "version": "1.0.0",
-  "description": "Facet v2 REST API — Express + TypeScript + Drizzle ORM",
+  "description": "Archline REST API — Express + TypeScript + Drizzle ORM",
   "main": "dist/server.js",
   "scripts": {
     "dev": "ts-node-dev --respawn --transpile-only src/server.ts",
@@ -11,21 +11,27 @@
     "db:migrate": "drizzle-kit migrate",
     "db:studio": "drizzle-kit studio",
     "db:seed": "ts-node --require dotenv/config --transpile-only src/db/seed.ts",
+    "sweep:deletion": "ts-node --require dotenv/config --transpile-only src/scripts/runDeletionSweep.ts",
     "lint": "eslint src --ext .ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.750.0",
+    "@aws-sdk/client-ses": "^3.1039.0",
+    "@aws-sdk/client-sns": "^3.1039.0",
     "@aws-sdk/s3-request-presigner": "^3.1038.0",
+    "@types/pdfkit": "^0.17.6",
     "bcryptjs": "^2.4.3",
     "cors": "^2.8.5",
     "drizzle-orm": "^0.45.2",
     "express": "^4.21.2",
+    "express-rate-limit": "^8.6.2",
     "express-validator": "^7.2.1",
     "helmet": "^8.0.0",
     "js-yaml": "^4.1.0",
     "jsonwebtoken": "^9.0.2",
     "morgan": "^1.10.0",
     "multer": "^1.4.5-lts.1",
+    "pdfkit": "^0.18.0",
     "pg": "^8.13.0",
     "swagger-ui-express": "^5.0.1"
   },

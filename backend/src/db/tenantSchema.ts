@@ -2,14 +2,17 @@
  * src/db/tenantSchema.ts
  *
  * Drizzle ORM table definitions for per-tenant schemas.
+ * Call getTenantTables(slug) to get fully-typed table objects for a tenant.
  *
- * Each tenant gets an isolated PostgreSQL schema named `tenant_{slug}`.
- * Call getTenantTables(slug) to get fully-typed table objects scoped to
- * that tenant's schema. The same column definitions are reused across all
- * tenants — only the schema name differs.
+ * Permission model (4 levels):
+ *   NOT_SET  — inherit from parent folder; NONE at root or when inheritance stopped.
+ *   NONE     — intentional denial.
+ *   VIEWER   — view folder tree + preview files in browser.
+ *   FULL     — view + preview + upload + download + delete + manage members.
  *
- * Table provisioning (CREATE SCHEMA + CREATE TABLE) is handled by
- * tenantProvisioningService.ts when a tenant is first created.
+ * Most-permissive resolution: when a user has multiple project roles,
+ * the highest effective permission across all roles wins.
+ * Hierarchy: FULL > VIEWER > NONE.
  */
 
 import {
@@ -21,159 +24,300 @@ import {
   boolean,
   date,
   timestamp,
+  jsonb,
 } from "drizzle-orm/pg-core";
 
 export type TaskStatus = "TODO" | "IN_PROGRESS" | "DONE" | "BLOCKED";
 export type TaskPriority = "LOW" | "MEDIUM" | "HIGH";
+export type DocumentType = "DESIGN" | "FINANCE";
+export type WorkflowStatus =
+  | "DRAFT"
+  | "PENDING_PM"
+  | "PENDING_SA"
+  | "PENDING_FM"
+  | "AWAITING_PM_ACTION"
+  | "PENDING_CONSULTANT"
+  | "CONSULTANT_APPROVED"
+  | "PENDING_CLIENT"
+  | "APPROVED"
+  | "REJECTED";
+export type UploadStatus = "UPLOADING" | "AVAILABLE";
+export type ApprovalStage = "PM" | "SA" | "FM" | "CONSULTANT" | "CLIENT";
+export type StepStatus = "PENDING" | "APPROVED" | "REJECTED" | "CANCELLED";
+export type RequestStatus = "ACTIVE" | "CANCELLED" | "COMPLETED" | "REJECTED";
 
 /**
- * Returns Drizzle table objects scoped to the given tenant's schema.
- *
- * @param slug - The tenant's URL-safe slug (e.g. "acme-architects").
- *               Used to construct the PostgreSQL schema name: tenant_{slug}.
- * @returns    Object containing all per-tenant table definitions.
+ * Permission levels for role-based document access.
+ * NOT_SET resolves via folder inheritance; all others are concrete.
  */
+export type PermissionLevel = "NOT_SET" | "NONE" | "VIEWER" | "FULL";
+
+/**
+ * Types of changes recorded in the permission audit log.
+ */
+export type AuditChangeType =
+  | "SET"                  // permission explicitly set for a role
+  | "INHERITANCE_STOPPED"  // folder stop-inheritance toggled on
+  | "INHERITANCE_RESUMED"  // folder stop-inheritance toggled off
+  | "BULK_PUSH_DOWN";      // permission pushed down from parent to children
+
 export function getTenantTables(slug: string) {
   const schema = pgSchema(`tenant_${slug}`);
 
-  /**
-   * Projects table — architectural projects managed by the tenant firm.
-   *
-   * budget is stored in Crore (₹ Cr) as a NUMERIC to avoid float rounding.
-   * assignedPmId is a reference to public.tenant_users.id — stored as plain
-   * text without a DB-level FK constraint (cross-schema FKs are avoided for
-   * schema portability; integrity is enforced in the service layer).
-   *
-   * tasksDone / tasksTotal: manually tracked in phase 1.
-   * Phase 2 will compute these from the tasks table via aggregates.
-   */
-  const projects = schema.table("projects", {
-    id: text("id")
-      .primaryKey()
-      .$defaultFn(() => crypto.randomUUID()),
+  // ── Projects ──────────────────────────────────────────────────────────────
 
+  const projects = schema.table("projects", {
+    id: text("id").primaryKey().$defaultFn(() => crypto.randomUUID()),
     name: text("name").notNull(),
     location: text("location"),
-
-    /** Budget in Indian Rupees Crore (e.g. 1.50 = ₹1.50 Cr). */
     budget: numeric("budget", { precision: 15, scale: 2 }),
-
-    /** Expected project handover date. Stored as ISO DATE string "YYYY-MM-DD". */
     handoverDate: date("handover_date"),
-
     clientName: text("client_name"),
     description: text("description"),
-
-    /** FK to public.tenant_users.id — no cross-schema FK constraint. */
+    /** tenant_users.id of the project PM — has full document access bypass. */
     assignedPmId: text("assigned_pm_id"),
-
-    /** Tasks completed. Manually tracked until the tasks module is built. */
+    assignedSaId: text("assigned_sa_id"),
+    assignedFmId: text("assigned_fm_id"),
+    consultantId: text("consultant_id"),
+    consultantEmail: text("consultant_email"),
+    clientEmail: text("client_email"),
+    clientMobile: text("client_mobile"),
+    /**
+     * tenant_users.id values explicitly granted budget visibility by the
+     * project's PM or a tenant admin. The PM and admin can always see the
+     * budget regardless of this list; everyone else is denied.
+     */
+    budgetViewerIds: jsonb("budget_viewer_ids").$type<string[]>().notNull().default([]),
     tasksDone: integer("tasks_done").notNull().default(0),
-
-    /** Total tasks in this project. Manually tracked until tasks module. */
     tasksTotal: integer("tasks_total").notNull().default(0),
-
     createdAt: timestamp("created_at").defaultNow().notNull(),
-    updatedAt: timestamp("updated_at")
-      .defaultNow()
-      .notNull()
-      .$onUpdateFn(() => new Date()),
+    updatedAt: timestamp("updated_at").defaultNow().notNull().$onUpdateFn(() => new Date()),
   });
 
-  /**
-   * Tasks table — work items belonging to a project.
-   *
-   * projectId / assignedToId / createdById are plain-text references to
-   * public.tenant_users.id and the tenant schema's projects.id.
-   * No DB-level FK constraints (cross-schema FKs are avoided); integrity is
-   * enforced in the service layer.
-   *
-   * status:   TODO | IN_PROGRESS | DONE | BLOCKED
-   * priority: LOW  | MEDIUM      | HIGH
-   */
-  const tasks = schema.table("tasks", {
-    id: text("id")
-      .primaryKey()
-      .$defaultFn(() => crypto.randomUUID()),
+  // ── Tasks ─────────────────────────────────────────────────────────────────
 
+  const tasks = schema.table("tasks", {
+    id: text("id").primaryKey().$defaultFn(() => crypto.randomUUID()),
     projectId: text("project_id").notNull(),
     title: text("title").notNull(),
     description: text("description"),
-
     status: text("status").notNull().default("TODO"),
     priority: text("priority").notNull().default("MEDIUM"),
-
-    /** FK to public.tenant_users.id — no cross-schema FK constraint. */
     assignedToId: text("assigned_to_id"),
-
     dueDate: date("due_date"),
-
-    /** FK to public.tenant_users.id — the user who created the task. */
     createdById: text("created_by_id").notNull(),
-
     createdAt: timestamp("created_at").defaultNow().notNull(),
-    updatedAt: timestamp("updated_at")
-      .defaultNow()
-      .notNull()
-      .$onUpdateFn(() => new Date()),
+    updatedAt: timestamp("updated_at").defaultNow().notNull().$onUpdateFn(() => new Date()),
   });
 
-  /**
-   * Project members — explicit per-user document permissions for a project.
-   * Tenant admins and the assigned PM always have full access regardless of this table.
-   */
+  // ── Project Members ───────────────────────────────────────────────────────
+  // A user may appear multiple times in this table with different roleIds,
+  // enabling multi-role membership. Most-permissive permission wins across roles.
+
   const projectMembers = schema.table("project_members", {
     id: text("id").primaryKey().$defaultFn(() => crypto.randomUUID()),
     projectId: text("project_id").notNull(),
     userId: text("user_id").notNull(),
-    canView: boolean("can_view").notNull().default(true),
-    canUpload: boolean("can_upload").notNull().default(false),
-    canDownload: boolean("can_download").notNull().default(false),
+    /**
+     * Role assigned for this project (from the platform roles table).
+     * Determines which folder_role_permissions rows apply to this user.
+     * Distinct from the user's global employee role (tenant_users.roleId).
+     */
+    roleId: text("role_id").notNull(),
     addedById: text("added_by_id").notNull(),
     addedAt: timestamp("added_at").defaultNow().notNull(),
   });
 
-  /**
-   * Project folders — the live folder tree for a project's document store.
-   * Mirrors a template's folder tree when a template is applied; can diverge after that.
-   * s3Key holds the full S3 prefix with a trailing slash.
-   */
+  // ── Project Folders ───────────────────────────────────────────────────────
+
   const projectFolders = schema.table("project_folders", {
     id: text("id").primaryKey().$defaultFn(() => crypto.randomUUID()),
     projectId: text("project_id").notNull(),
     name: text("name").notNull(),
     parentId: text("parent_id"),
     s3Key: text("s3_key").notNull(),
+    tags: jsonb("tags").$type<string[]>().notNull().default([]),
+    documentType: text("document_type"),
+    /**
+     * When true, roles with NOT_SET permission at this folder do NOT walk up
+     * the parent chain — they get NONE instead. Allows folder admins to create
+     * explicit permission boundaries inside a project hierarchy.
+     */
+    stopInheritance: boolean("stop_inheritance").notNull().default(false),
     createdById: text("created_by_id").notNull(),
     createdAt: timestamp("created_at").defaultNow().notNull(),
   });
 
-  /**
-   * Project files — metadata for every document uploaded to a project.
-   * The actual bytes live in S3 at s3Key; this table is the queryable index.
-   * status: UPLOADING → AVAILABLE (after presigned PUT completes)
-   *         DELETING  → (record removed once S3 delete succeeds)
-   */
+  // ── Folder Role Permissions ───────────────────────────────────────────────
+  // One row per (folder, role) pair. Absence of a row = NOT_SET.
+  // Permission is resolved by walking up parentId chain when NOT_SET and
+  // the folder's stopInheritance = false.
+
+  const folderRolePermissions = schema.table("folder_role_permissions", {
+    id: text("id").primaryKey().$defaultFn(() => crypto.randomUUID()),
+    /** The project folder this permission applies to. */
+    folderId: text("folder_id").notNull(),
+    /** roles.id from the public schema (cross-schema text ref, no FK). */
+    roleId: text("role_id").notNull(),
+    /** The permission granted to this role at this folder. */
+    permission: text("permission").notNull().default("NOT_SET"),
+    /** tenant_users.id who last set this permission. */
+    setById: text("set_by_id").notNull(),
+    setAt: timestamp("set_at").defaultNow().notNull(),
+  });
+
+  // ── File Role Permissions ─────────────────────────────────────────────────
+  // Per-file overrides. If NOT_SET, the file inherits from its parent folder.
+
+  const fileRolePermissions = schema.table("file_role_permissions", {
+    id: text("id").primaryKey().$defaultFn(() => crypto.randomUUID()),
+    fileId: text("file_id").notNull(),
+    roleId: text("role_id").notNull(),
+    permission: text("permission").notNull().default("NOT_SET"),
+    setById: text("set_by_id").notNull(),
+    setAt: timestamp("set_at").defaultNow().notNull(),
+  });
+
+  // ── Permission Audit Log ──────────────────────────────────────────────────
+  // Append-only record of every permission change across folders and files.
+  // Entity name and path are denormalised for readable exports.
+
+  const permissionAuditLog = schema.table("permission_audit_log", {
+    id: text("id").primaryKey().$defaultFn(() => crypto.randomUUID()),
+    projectId: text("project_id").notNull(),
+    /** FOLDER | FILE */
+    entityType: text("entity_type").notNull(),
+    entityId: text("entity_id").notNull(),
+    /** Folder or file name at time of change (denormalised). */
+    entityName: text("entity_name").notNull(),
+    /** Full path e.g. "Drawings / Structural / Rev 1" (denormalised). */
+    entityPath: text("entity_path").notNull(),
+    /** roles.id of the role whose permission was changed. */
+    roleId: text("role_id").notNull(),
+    /** Role name at time of change (denormalised). */
+    roleName: text("role_name").notNull(),
+    previousPermission: text("previous_permission"),
+    newPermission: text("new_permission").notNull(),
+    /** SET | INHERITANCE_STOPPED | INHERITANCE_RESUMED | BULK_PUSH_DOWN */
+    changeType: text("change_type").notNull(),
+    changedById: text("changed_by_id").notNull(),
+    changedByName: text("changed_by_name").notNull(),
+    changedAt: timestamp("changed_at").defaultNow().notNull(),
+  });
+
+  // ── Client Invitations ────────────────────────────────────────────────────
+  // Tracks email invitations sent to external clients for project access.
+  // A tenant_users record is created at invite time (isActive=false) and
+  // activated when the client logs in and sets a permanent password.
+
+  const clientInvitations = schema.table("client_invitations", {
+    id: text("id").primaryKey().$defaultFn(() => crypto.randomUUID()),
+    projectId: text("project_id").notNull(),
+    /** tenant_users.id — created (isActive=false) at invite time. */
+    userId: text("user_id").notNull(),
+    email: text("email").notNull(),
+    invitedById: text("invited_by_id").notNull(),
+    invitedAt: timestamp("invited_at").defaultNow().notNull(),
+    /** Set when the client completes their first login and changes password. */
+    acceptedAt: timestamp("accepted_at"),
+    /** After this time the invitation and account are invalidated. */
+    expiresAt: timestamp("expires_at").notNull(),
+  });
+
+  // ── Project Files ─────────────────────────────────────────────────────────
+
   const projectFiles = schema.table("project_files", {
     id: text("id").primaryKey().$defaultFn(() => crypto.randomUUID()),
     projectId: text("project_id").notNull(),
     folderId: text("folder_id"),
     name: text("name").notNull(),
-    s3Key: text("s3_key").notNull(),
-    mimeType: text("mime_type"),
-    sizeBytes: bigint("size_bytes", { mode: "number" }),
-    status: text("status").notNull().default("UPLOADING"),
-    uploadedById: text("uploaded_by_id").notNull(),
-    uploadedAt: timestamp("uploaded_at"),
+    documentType: text("document_type"),
+    tags: jsonb("tags").$type<string[]>().notNull().default([]),
+    currentVersionId: text("current_version_id"),
+    createdById: text("created_by_id").notNull(),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at").defaultNow().notNull().$onUpdateFn(() => new Date()),
   });
 
-  return { schema, projects, tasks, projectMembers, projectFolders, projectFiles };
+  // ── Project File Versions ─────────────────────────────────────────────────
+
+  const projectFileVersions = schema.table("project_file_versions", {
+    id: text("id").primaryKey().$defaultFn(() => crypto.randomUUID()),
+    fileId: text("file_id").notNull(),
+    versionNumber: integer("version_number").notNull(),
+    s3Key: text("s3_key").notNull(),
+    mimeType: text("mime_type"),
+    sizeBytes: bigint("size_bytes", { mode: "number" }),
+    uploadStatus: text("upload_status").notNull().default("UPLOADING"),
+    workflowStatus: text("workflow_status").notNull().default("DRAFT"),
+    uploadedById: text("uploaded_by_id").notNull(),
+    uploadedAt: timestamp("uploaded_at"),
+    isLatest: boolean("is_latest").notNull().default(true),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  });
+
+  // ── File Approval Requests ────────────────────────────────────────────────
+
+  const fileApprovalRequests = schema.table("file_approval_requests", {
+    id: text("id").primaryKey().$defaultFn(() => crypto.randomUUID()),
+    fileId: text("file_id").notNull(),
+    versionId: text("version_id").notNull(),
+    workflowType: text("workflow_type").notNull(),
+    status: text("status").notNull().default("ACTIVE"),
+    requestedById: text("requested_by_id").notNull(),
+    cancelledById: text("cancelled_by_id"),
+    cancelledAt: timestamp("cancelled_at"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    updatedAt: timestamp("updated_at").defaultNow().notNull().$onUpdateFn(() => new Date()),
+  });
+
+  // ── File Approval Steps ───────────────────────────────────────────────────
+
+  const fileApprovalSteps = schema.table("file_approval_steps", {
+    id: text("id").primaryKey().$defaultFn(() => crypto.randomUUID()),
+    requestId: text("request_id").notNull(),
+    fileId: text("file_id").notNull(),
+    versionId: text("version_id").notNull(),
+    stage: text("stage").notNull(),
+    stepOrder: integer("step_order").notNull(),
+    status: text("status").notNull().default("PENDING"),
+    approverId: text("approver_id"),
+    approverEmail: text("approver_email"),
+    approverName: text("approver_name"),
+    comment: text("comment"),
+    magicToken: text("magic_token"),
+    magicTokenExpiresAt: timestamp("magic_token_expires_at"),
+    requestedAt: timestamp("requested_at").defaultNow().notNull(),
+    respondedAt: timestamp("responded_at"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  });
+
+  return {
+    schema,
+    projects,
+    tasks,
+    projectMembers,
+    projectFolders,
+    folderRolePermissions,
+    fileRolePermissions,
+    permissionAuditLog,
+    clientInvitations,
+    projectFiles,
+    projectFileVersions,
+    fileApprovalRequests,
+    fileApprovalSteps,
+  };
 }
 
-export type ProjectRow      = ReturnType<typeof getTenantTables>["projects"]["$inferSelect"];
-export type TaskRow         = ReturnType<typeof getTenantTables>["tasks"]["$inferSelect"];
-export type ProjectMemberRow = ReturnType<typeof getTenantTables>["projectMembers"]["$inferSelect"];
-export type ProjectFolderRow = ReturnType<typeof getTenantTables>["projectFolders"]["$inferSelect"];
-export type ProjectFileRow   = ReturnType<typeof getTenantTables>["projectFiles"]["$inferSelect"];
+export type ProjectRow             = ReturnType<typeof getTenantTables>["projects"]["$inferSelect"];
+export type TaskRow                = ReturnType<typeof getTenantTables>["tasks"]["$inferSelect"];
+export type ProjectMemberRow       = ReturnType<typeof getTenantTables>["projectMembers"]["$inferSelect"];
+export type ProjectFolderRow       = ReturnType<typeof getTenantTables>["projectFolders"]["$inferSelect"];
+export type FolderRolePermissionRow = ReturnType<typeof getTenantTables>["folderRolePermissions"]["$inferSelect"];
+export type FileRolePermissionRow  = ReturnType<typeof getTenantTables>["fileRolePermissions"]["$inferSelect"];
+export type PermissionAuditLogRow  = ReturnType<typeof getTenantTables>["permissionAuditLog"]["$inferSelect"];
+export type ClientInvitationRow    = ReturnType<typeof getTenantTables>["clientInvitations"]["$inferSelect"];
+export type ProjectFileRow         = ReturnType<typeof getTenantTables>["projectFiles"]["$inferSelect"];
+export type ProjectFileVersionRow  = ReturnType<typeof getTenantTables>["projectFileVersions"]["$inferSelect"];
+export type FileApprovalRequestRow = ReturnType<typeof getTenantTables>["fileApprovalRequests"]["$inferSelect"];
+export type FileApprovalStepRow    = ReturnType<typeof getTenantTables>["fileApprovalSteps"]["$inferSelect"];

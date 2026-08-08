@@ -23,6 +23,7 @@
 import { useState, FormEvent, ChangeEvent, useRef } from "react";
 import api from "@/lib/api";
 import { formatPrice } from "@/lib/utils";
+import { isFreeMailDomain } from "@/lib/freeMailDomains";
 import {
   ApiSuccess,
   Tenant,
@@ -294,6 +295,14 @@ export default function AddTenantModal({
                     className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm
                                focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent"
                   />
+                  {isFreeMailDomain(domain.trim()) && (
+                    <p className="text-xs text-amber-600 mt-1">
+                      This is a shared email provider — this firm can&apos;t be uniquely
+                      identified by domain. Their users will log in with a workspace ID
+                      (the tenant&apos;s slug) instead; you&apos;ll need to relay it to them
+                      after creation.
+                    </p>
+                  )}
                 </div>
 
                 {/* Phone */}
@@ -342,7 +351,7 @@ export default function AddTenantModal({
                 Tenant Administrator
               </h3>
               <p className="text-xs text-gray-400 mb-3">
-                This person will be the primary admin for the firm's Facet account.
+                This person will be the primary admin for the firm's Archline account.
                 They should change this password after their first login.
               </p>
               <div className="space-y-3">

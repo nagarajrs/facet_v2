@@ -118,6 +118,16 @@ export default function TenantsPage() {
     fetchTenants();
   }
 
+  // Keep the open detail panel's tenant snapshot in sync with the list after
+  // any lifecycle action (status change, request/cancel-deletion, purge).
+  useEffect(() => {
+    if (viewingTenant) {
+      const updated = tenants.find((t) => t.id === viewingTenant.id);
+      if (updated) setViewingTenant(updated);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tenants]);
+
   return (
     <>
       <Header title="Tenants" />
@@ -218,6 +228,7 @@ export default function TenantsPage() {
             setViewingTenant(null);
             setEditingTenant(tenant);
           }}
+          onRefresh={fetchTenants}
         />
       )}
     </>

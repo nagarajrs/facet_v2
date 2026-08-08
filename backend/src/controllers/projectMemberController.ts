@@ -1,14 +1,16 @@
 /**
  * src/controllers/projectMemberController.ts
  *
- * Manages per-user document permission memberships for a project.
- * All routes require tenantAuth; mutations require admin or PM.
+ * Project member management under the v3 role-based permission model.
+ * Each user may hold multiple roles on a project (one project_members row per role).
+ * Client role assignments are managed via clientController instead.
  */
 
 import { Response } from "express";
 import { validationResult } from "express-validator";
 import { AuthenticatedRequest } from "../types";
 import * as memberService from "../services/projectMemberService";
+import { asyncHandler } from "../middleware/asyncHandler";
 
 function validate(req: AuthenticatedRequest, res: Response): boolean {
   const errors = validationResult(req);
@@ -19,50 +21,67 @@ function validate(req: AuthenticatedRequest, res: Response): boolean {
   return true;
 }
 
-export async function listMembers(req: AuthenticatedRequest, res: Response): Promise<void> {
-  const slug = req.tenantUser!.tenantSlug;
-  const members = await memberService.listMembers(slug, req.params.projectId);
+function tenantCtx(req: AuthenticatedRequest) {
+  return {
+    slug: req.tenantUser!.tenantSlug,
+    userId: req.tenantUser!.userId,
+    tenantId: req.tenantUser!.tenantId,
+  };
+}
+
+/**
+ * GET /projects/:projectId/members
+ * Returns all members grouped by user, each with their list of project roles.
+ */
+async function _listMembers(req: AuthenticatedRequest, res: Response): Promise<void> {
+  const { slug } = tenantCtx(req);
+  const members = await memberService.listMembersGrouped(slug, req.params.projectId);
   res.json({ success: true, data: members });
 }
 
-export async function addMember(req: AuthenticatedRequest, res: Response): Promise<void> {
+/**
+ * POST /projects/:projectId/members
+ * Adds a user to the project with a specific role.
+ * Client role is blocked here — use POST /projects/:id/clients/invite.
+ */
+async function _addMember(req: AuthenticatedRequest, res: Response): Promise<void> {
   if (!validate(req, res)) return;
-  const slug = req.tenantUser!.tenantSlug;
-  const addedById = req.tenantUser!.userId;
-  const { userId, canView = true, canUpload = false, canDownload = false } =
-    req.body as { userId: string; canView?: boolean; canUpload?: boolean; canDownload?: boolean };
+  const { slug, userId: addedById, tenantId } = tenantCtx(req);
+  const { userId, roleId } = req.body as { userId: string; roleId: string };
 
   const member = await memberService.addMember(
     slug,
     req.params.projectId,
     userId,
-    canView,
-    canUpload,
-    canDownload,
-    addedById
+    roleId,
+    addedById,
+    tenantId
   );
   res.status(201).json({ success: true, data: member });
 }
 
-export async function updateMember(req: AuthenticatedRequest, res: Response): Promise<void> {
-  if (!validate(req, res)) return;
-  const slug = req.tenantUser!.tenantSlug;
-  const { canView = true, canUpload = false, canDownload = false } =
-    req.body as { canView?: boolean; canUpload?: boolean; canDownload?: boolean };
-
-  const member = await memberService.updateMember(
-    slug,
-    req.params.projectId,
-    req.params.memberId,
-    canView,
-    canUpload,
-    canDownload
-  );
-  res.json({ success: true, data: member });
-}
-
-export async function removeMember(req: AuthenticatedRequest, res: Response): Promise<void> {
-  const slug = req.tenantUser!.tenantSlug;
+/**
+ * DELETE /projects/:projectId/members/:memberId
+ * Removes a single role assignment from the project.
+ * Client role rows are blocked here — use DELETE /projects/:id/clients/:invitationId.
+ */
+async function _removeMember(req: AuthenticatedRequest, res: Response): Promise<void> {
+  const { slug } = tenantCtx(req);
   await memberService.removeMember(slug, req.params.projectId, req.params.memberId);
-  res.json({ success: true, message: "Member removed." });
+  res.json({ success: true, message: "Member role removed." });
 }
+
+/**
+ * DELETE /projects/:projectId/members/:userId/all
+ * Removes all non-client role assignments for a user from the project.
+ */
+async function _removeAllRoles(req: AuthenticatedRequest, res: Response): Promise<void> {
+  const { slug } = tenantCtx(req);
+  await memberService.removeAllMemberRoles(slug, req.params.projectId, req.params.userId);
+  res.json({ success: true, message: "All member roles removed." });
+}
+
+export const listMembers = asyncHandler(_listMembers);
+export const addMember = asyncHandler(_addMember);
+export const removeMember = asyncHandler(_removeMember);
+export const removeAllRoles = asyncHandler(_removeAllRoles);

@@ -1,7 +1,7 @@
 # SSO Migration Guide — Admin Console
 
 **Document type:** Technical decision / Migration runbook  
-**Applies to:** Facet v2 Admin Console  
+**Applies to:** Archline Admin Console  
 **Current auth:** Local email + password (JWT)  
 **Target auth:** SSO via Xovo Systems corporate identity provider (IdP)
 
@@ -37,7 +37,7 @@ Work with the Xovo Systems IT/DevOps team to:
 1. Register a new **OAuth 2.0 application** in Xovo Systems' identity provider (e.g. Microsoft Entra ID / Azure AD).
 2. Set the **Redirect URI** (callback URL) to:
    - Development: `http://localhost:3000/api/auth/callback/azure-ad`
-   - Production: `https://admin.facet.xovosystems.com/api/auth/callback/azure-ad`
+   - Production: `https://admin.archline.dev/api/auth/callback/azure-ad`
 3. Restrict sign-in to the **`@xovosystems.com` domain** (tenant restriction in Azure AD).
 4. Collect the following values:
    - `AZURE_AD_CLIENT_ID`
@@ -70,7 +70,7 @@ export default function LoginPage() {
   return (
     <div className="min-h-screen bg-surface-900 flex items-center justify-center">
       <div className="bg-white rounded-2xl p-8 w-full max-w-md text-center">
-        <h1 className="text-2xl font-bold text-gray-900 mb-2">Facet Admin</h1>
+        <h1 className="text-2xl font-bold text-gray-900 mb-2">Archline Admin</h1>
         <p className="text-gray-500 mb-6 text-sm">Sign in with your Xovo Systems account</p>
         <button
           onClick={() => signIn("azure-ad", { callbackUrl: "/dashboard" })}
@@ -188,7 +188,7 @@ Add to `frontend/.env.local` and the frontend container's environment:
 
 ```env
 NEXTAUTH_SECRET=generate-a-long-random-string
-NEXTAUTH_URL=https://admin.facet.xovosystems.com
+NEXTAUTH_URL=https://admin.archline.dev
 AZURE_AD_CLIENT_ID=your-client-id
 AZURE_AD_CLIENT_SECRET=your-client-secret
 AZURE_AD_TENANT_ID=your-tenant-id

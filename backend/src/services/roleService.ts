@@ -1,16 +1,18 @@
 /**
  * src/services/roleService.ts
  *
- * Business logic for role management.
+ * Business logic for role management via the admin console.
  *
- * Roles are system-wide definitions that tenant admins will assign to their staff
- * when the tenant portal is built. Xovo Systems admins manage these via the console.
+ * These are system-wide role definitions (tenantId = NULL), managed by Xovo
+ * Systems admins and visible to every tenant. This service never touches a
+ * tenant's own custom roles (tenantId = <id>) — those are managed entirely
+ * through tenantRoleService.ts via the tenant portal.
  *
- * isSystem = true  → seeded by Xovo Systems; API delete is blocked (403).
- * isSystem = false → custom roles; freely creatable and deletable.
+ * isSystem = true  → seeded by Xovo Systems; API delete/edit is blocked (403).
+ * isSystem = false → custom platform-wide roles; freely creatable and deletable.
  */
 
-import { eq, asc, desc, and, ne } from "drizzle-orm";
+import { eq, asc, desc, and, ne, isNull } from "drizzle-orm";
 import { db } from "../config/database";
 import { roles } from "../db/schema";
 import { AppError } from "../middleware/errorHandler";
@@ -19,26 +21,28 @@ import { CreateRoleDto, UpdateRoleDto } from "../types";
 // ── Read ─────────────────────────────────────────────────────────────────────
 
 /**
- * Returns all roles — system roles first, then custom roles alphabetically.
+ * Returns all system roles — system roles first, then custom platform-wide
+ * roles alphabetically. Never includes any tenant's own custom roles.
  *
- * @returns Array of all role records.
+ * @returns Array of all system role records.
  */
 export async function listRoles(): Promise<unknown[]> {
   return db.query.roles.findMany({
+    where: isNull(roles.tenantId),
     orderBy: [desc(roles.isSystem), asc(roles.name)],
   });
 }
 
 /**
- * Returns a single role by its primary key.
+ * Returns a single system role by its primary key.
  *
  * @param id - Role primary key.
  * @returns  Full role record.
- * @throws   AppError 404 if no role is found.
+ * @throws   AppError 404 if no matching system role is found.
  */
 export async function getRoleById(id: string): Promise<unknown> {
   const role = await db.query.roles.findFirst({
-    where: (r, { eq }) => eq(r.id, id),
+    where: (r, { eq, and, isNull }) => and(eq(r.id, id), isNull(r.tenantId)),
   });
 
   if (!role) {
@@ -51,18 +55,18 @@ export async function getRoleById(id: string): Promise<unknown> {
 // ── Write ─────────────────────────────────────────────────────────────────────
 
 /**
- * Creates a new custom role.
+ * Creates a new custom platform-wide role (tenantId = NULL).
  * Custom roles always have isSystem = false — system roles are only created via seed.
  *
  * @param dto - Validated role creation data (name required, description optional).
  * @returns   Newly created role record.
- * @throws    AppError 409 if a role with the same name already exists.
+ * @throws    AppError 409 if a system role with the same name already exists.
  */
 export async function createRole(dto: CreateRoleDto): Promise<unknown> {
   const [existing] = await db
     .select({ id: roles.id })
     .from(roles)
-    .where(eq(roles.name, dto.name.trim()))
+    .where(and(eq(roles.name, dto.name.trim()), isNull(roles.tenantId)))
     .limit(1);
 
   if (existing) {
@@ -76,6 +80,7 @@ export async function createRole(dto: CreateRoleDto): Promise<unknown> {
   const [created] = await db
     .insert(roles)
     .values({
+      tenantId: null,
       name: dto.name.trim(),
       description: dto.description?.trim() ?? null,
       isSystem: false, // custom roles created via API are never system roles
@@ -86,26 +91,26 @@ export async function createRole(dto: CreateRoleDto): Promise<unknown> {
 }
 
 /**
- * Updates a role's name or description.
+ * Updates a system role's name or description.
  * The isSystem flag cannot be changed via this method — only the seeder sets it.
  *
  * @param id  - Role primary key.
  * @param dto - Partial update data.
  * @returns   Updated role record.
- * @throws    AppError 404 if the role does not exist.
- * @throws    AppError 409 if the new name conflicts with an existing role.
+ * @throws    AppError 404 if the role does not exist (or belongs to a tenant).
+ * @throws    AppError 409 if the new name conflicts with an existing system role.
  */
 export async function updateRole(
   id: string,
   dto: UpdateRoleDto
 ): Promise<unknown> {
-  await getRoleById(id); // throws 404 if missing
+  await getRoleById(id); // throws 404 if missing or tenant-owned
 
   if (dto.name) {
     const [conflict] = await db
       .select({ id: roles.id })
       .from(roles)
-      .where(and(eq(roles.name, dto.name.trim()), ne(roles.id, id)))
+      .where(and(eq(roles.name, dto.name.trim()), isNull(roles.tenantId), ne(roles.id, id)))
       .limit(1);
 
     if (conflict) {
@@ -125,23 +130,23 @@ export async function updateRole(
         description: dto.description?.trim() ?? null,
       }),
     })
-    .where(eq(roles.id, id))
+    .where(and(eq(roles.id, id), isNull(roles.tenantId)))
     .returning();
 
   return updated;
 }
 
 /**
- * Permanently deletes a custom role.
- * System roles (isSystem = true) are protected and cannot be deleted via the API.
+ * Permanently deletes a custom system role.
+ * isSystem = true roles are protected and cannot be deleted via the API.
  *
  * @param id - Role primary key.
- * @throws   AppError 404 if the role does not exist.
+ * @throws   AppError 404 if the role does not exist (or belongs to a tenant).
  * @throws   AppError 403 if the role is a system role.
  */
 export async function deleteRole(id: string): Promise<void> {
   const role = await db.query.roles.findFirst({
-    where: (r, { eq }) => eq(r.id, id),
+    where: (r, { eq, and, isNull }) => and(eq(r.id, id), isNull(r.tenantId)),
   });
 
   if (!role) {
@@ -156,5 +161,5 @@ export async function deleteRole(id: string): Promise<void> {
     );
   }
 
-  await db.delete(roles).where(eq(roles.id, id));
+  await db.delete(roles).where(and(eq(roles.id, id), isNull(roles.tenantId)));
 }

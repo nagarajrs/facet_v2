@@ -11,13 +11,28 @@
  */
 
 import bcrypt from "bcryptjs";
-import { eq, and, ne } from "drizzle-orm";
+import { eq, and, ne, or, isNull } from "drizzle-orm";
 import { db } from "../config/database";
 import { tenantUsers, roles } from "../db/schema";
 import { AppError } from "../middleware/errorHandler";
 import { CreateEmployeeDto, UpdateEmployeeDto } from "../types";
 
 const SALT_ROUNDS = 10;
+
+/** Client access is granted only via the client-invitation flow, never as an employee's tenant-wide role. */
+const CLIENT_ROLE_NAME = "Client";
+
+async function assertNotClientRole(roleId: string | null | undefined): Promise<void> {
+  if (!roleId) return;
+  const [role] = await db.select({ name: roles.name }).from(roles).where(eq(roles.id, roleId)).limit(1);
+  if (role?.name === CLIENT_ROLE_NAME) {
+    throw new AppError(
+      400,
+      "USE_INVITE_FLOW",
+      "The Client role cannot be assigned to employees; use the client invitation flow instead."
+    );
+  }
+}
 
 // ── Employee row type (with joined role name) ─────────────────────────────────
 
@@ -90,6 +105,8 @@ export async function createEmployee(
     );
   }
 
+  await assertNotClientRole(dto.roleId);
+
   const hashedPassword = await bcrypt.hash(dto.password, SALT_ROUNDS);
 
   // Only admins may create admin accounts
@@ -132,23 +149,37 @@ export async function createEmployee(
  * @param tenantId    - Scopes the lookup to this tenant (prevents cross-tenant writes).
  * @param userId      - Primary key of the employee to update.
  * @param dto         - Partial update payload.
- * @param callerAdmin - Only admins may change the isAdmin flag.
+ * @param callerAdmin    - Only admins may change the isAdmin flag.
+ * @param currentUserId  - Caller's own user ID — blocks self-removal of Admin Access.
  */
 export async function updateEmployee(
   tenantId: string,
   userId: string,
   dto: UpdateEmployeeDto,
-  callerAdmin: boolean
+  callerAdmin: boolean,
+  currentUserId: string
 ): Promise<EmployeeRow> {
   // Verify the employee exists in this tenant
   const [existing] = await db
-    .select({ id: tenantUsers.id, email: tenantUsers.email })
+    .select({ id: tenantUsers.id, email: tenantUsers.email, isAdmin: tenantUsers.isAdmin })
     .from(tenantUsers)
     .where(and(eq(tenantUsers.tenantId, tenantId), eq(tenantUsers.id, userId)))
     .limit(1);
 
   if (!existing) {
     throw new AppError(404, "NOT_FOUND", "Employee not found.");
+  }
+
+  if (callerAdmin && dto.isAdmin === false && userId === currentUserId && existing.isAdmin) {
+    throw new AppError(
+      400,
+      "SELF_ADMIN_REMOVAL",
+      "You cannot remove your own Admin Access."
+    );
+  }
+
+  if (dto.roleId !== undefined) {
+    await assertNotClientRole(dto.roleId);
   }
 
   // Email uniqueness — exclude self
@@ -265,12 +296,15 @@ export async function toggleEmployeeStatus(
 // ── Roles list (for form dropdowns) ──────────────────────────────────────────
 
 /**
- * Returns all platform roles for the employee form's role selector.
+ * Returns every role visible to this tenant — system roles plus the
+ * tenant's own custom roles — for the employee form's role selector.
+ * Excludes "Client" — that role is only ever granted via the client invitation flow.
  */
-export async function listRoles(): Promise<{ id: string; name: string }[]> {
+export async function listRoles(tenantId: string): Promise<{ id: string; name: string }[]> {
   return db
     .select({ id: roles.id, name: roles.name })
     .from(roles)
+    .where(and(ne(roles.name, CLIENT_ROLE_NAME), or(isNull(roles.tenantId), eq(roles.tenantId, tenantId))))
     .orderBy(roles.name);
 }
 

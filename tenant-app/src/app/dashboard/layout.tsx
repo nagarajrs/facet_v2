@@ -26,6 +26,14 @@ const PAGE_TITLES: Record<string, string> = {
   "/dashboard/projects/": "Documents",
 };
 
+function resolveTitle(pathname: string): string {
+  if (PAGE_TITLES[pathname]) return PAGE_TITLES[pathname];
+  if (pathname.includes("/documents/files/")) return "File Detail";
+  if (pathname.includes("/documents")) return "Documents";
+  if (pathname.includes("/projects/")) return "Project";
+  return "Archline";
+}
+
 export default function DashboardLayout({
   children,
 }: {
@@ -40,10 +48,7 @@ export default function DashboardLayout({
     router.push("/login");
   }
 
-  const title =
-    Object.entries(PAGE_TITLES)
-      .sort((a, b) => b[0].length - a[0].length)
-      .find(([path]) => pathname.startsWith(path))?.[1] ?? "Dashboard";
+  const title = resolveTitle(pathname);
 
   return (
     <div className="flex min-h-screen">

@@ -82,7 +82,7 @@ export function createApp(): Application {
   // ── Health check ──────────────────────────────────────────────────────────
   // Simple endpoint for Docker / ALB health checks.
   app.get("/health", (_req: Request, res: Response) => {
-    res.status(200).json({ status: "ok", service: "facet-backend" });
+    res.status(200).json({ status: "ok", service: "archline-backend" });
   });
 
   // ── Swagger UI ────────────────────────────────────────────────────────────
@@ -108,7 +108,7 @@ export function createApp(): Application {
     },
     swaggerUi.serve,
     swaggerUi.setup(swaggerSpec, {
-      customSiteTitle: "Facet API Docs — Xovo Systems",
+      customSiteTitle: "Archline API Docs — Xovo Systems",
       swaggerOptions: {
         // Pre-fills the Authorize dialog with the Bearer token scheme
         persistAuthorization: true,

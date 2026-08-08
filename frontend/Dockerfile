@@ -1,6 +1,6 @@
 # =============================================================================
 # frontend/Dockerfile
-# Multi-stage Dockerfile for the Facet Next.js frontend.
+# Multi-stage Dockerfile for the Archline Next.js frontend.
 #
 # Stages:
 #   deps        – Install node_modules (cached layer).
@@ -53,5 +53,10 @@ COPY --from=builder /app/public ./public
 
 EXPOSE 3000
 
-# next/standalone includes its own server.js entrypoint
-CMD ["node", "server.js"]
+# next/standalone includes its own server.js entrypoint.
+# HOSTNAME is forced here (not via task-def environment) because AWS Fargate
+# injects its own HOSTNAME (the task's EC2-internal DNS name) into the
+# container's environment, which otherwise shadows any HOSTNAME set via ECS's
+# "environment" list and makes Next bind to an address the localhost-based
+# container healthcheck can't reach. An inline shell assignment always wins.
+CMD ["sh", "-c", "HOSTNAME=0.0.0.0 node server.js"]

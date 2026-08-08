@@ -1,8 +1,8 @@
 /**
  * tailwind.config.ts
  *
- * Tailwind CSS configuration for the Facet admin console.
- * Extends the default theme with Facet's brand colours.
+ * Tailwind CSS configuration for the Archline admin console.
+ * Extends the default theme with Archline's brand colours.
  */
 
 import type { Config } from "tailwindcss";

@@ -11,12 +11,90 @@
  * additional round-trip from the client.
  */
 
-import { eq, ilike, or, count, desc, getTableColumns } from "drizzle-orm";
+import { eq, ilike, or, count, desc, sql, getTableColumns } from "drizzle-orm";
 import { db } from "../config/database";
 import { tenantUsers } from "../db/schema";
 import { getTenantTables } from "../db/tenantSchema";
 import { AppError } from "../middleware/errorHandler";
 import { CreateProjectDto, UpdateProjectDto } from "../types";
+
+/**
+ * Task-progress counts as correlated subqueries, safe to inline into any
+ * select against the projects table. The stored tasksDone/tasksTotal columns
+ * are never written to by task create/update/delete, so they'd sit at their
+ * DB default of 0 forever — these are computed live from the tasks table
+ * instead, which can't drift out of sync.
+ */
+function taskProgressColumns(projects: ReturnType<typeof getTenantTables>["projects"], tasks: ReturnType<typeof getTenantTables>["tasks"]) {
+  return {
+    tasksTotal: sql<number>`(select count(*) from ${tasks} where ${tasks.projectId} = ${projects.id})`.as("tasksTotal"),
+    tasksDone: sql<number>`(select count(*) from ${tasks} where ${tasks.projectId} = ${projects.id} and ${tasks.status} = 'DONE')`.as("tasksDone"),
+  };
+}
+
+// ── Budget visibility ─────────────────────────────────────────────────────────
+
+/**
+ * True if the user may see this project's real budget: a tenant admin, the
+ * project's assigned PM, or a user explicitly granted access via
+ * budgetViewerIds. Everyone else must be denied — budget is financial data,
+ * not something any project member should see by default.
+ */
+export function canViewBudget(
+  project: { assignedPmId: string | null; budgetViewerIds: string[] | null },
+  userId: string,
+  isAdmin: boolean
+): boolean {
+  if (isAdmin) return true;
+  if (project.assignedPmId === userId) return true;
+  return (project.budgetViewerIds ?? []).includes(userId);
+}
+
+/**
+ * Strips the real budget value from a project row for viewers without
+ * access, replacing it with null and attaching a canViewBudget flag so the
+ * frontend knows whether to offer a reveal action at all. Applied only at
+ * the two read endpoints reachable by any tenant user (list/getById) — the
+ * write paths (create/update) are already admin-only and return their own
+ * result to the admin who just set the value, so no masking is needed there.
+ */
+export function maskBudgetForViewer<T extends { assignedPmId: string | null; budgetViewerIds: string[] | null; budget: string | null }>(
+  project: T,
+  userId: string,
+  isAdmin: boolean
+): T & { canViewBudget: boolean } {
+  const allowed = canViewBudget(project, userId, isAdmin);
+  return { ...project, budget: allowed ? project.budget : null, canViewBudget: allowed };
+}
+
+/**
+ * Replaces the set of users explicitly granted budget visibility on a
+ * project. Only the project's own assigned PM or a tenant admin may call
+ * this — deliberately narrower than the generic admin-or-PM-role middleware,
+ * since a PM on an unrelated project has no business managing this one's
+ * financial access.
+ */
+export async function setBudgetViewers(
+  slug: string,
+  id: string,
+  viewerIds: string[],
+  requesterId: string,
+  requesterIsAdmin: boolean
+) {
+  const project = await getProjectById(slug, id); // throws 404 if missing
+
+  if (!requesterIsAdmin && project.assignedPmId !== requesterId) {
+    throw new AppError(403, "FORBIDDEN", "Only the project's PM or a tenant administrator can manage budget access.");
+  }
+
+  const { projects } = getTenantTables(slug);
+  await db
+    .update(projects)
+    .set({ budgetViewerIds: [...new Set(viewerIds)] })
+    .where(eq(projects.id, id));
+
+  return getProjectById(slug, id);
+}
 
 // ── Read operations ──────────────────────────────────────────────────────────
 
@@ -37,7 +115,7 @@ export async function listProjects(
 ) {
   const safeLimit = Math.min(limit, 100);
   const offset = (page - 1) * safeLimit;
-  const { projects } = getTenantTables(slug);
+  const { projects, tasks } = getTenantTables(slug);
 
   const whereClause = search
     ? or(
@@ -51,6 +129,7 @@ export async function listProjects(
     db
       .select({
         ...getTableColumns(projects),
+        ...taskProgressColumns(projects, tasks),
         assignedPmName: tenantUsers.name,
       })
       .from(projects)
@@ -74,11 +153,12 @@ export async function listProjects(
  * @throws     AppError 404 if the project does not exist.
  */
 export async function getProjectById(slug: string, id: string) {
-  const { projects } = getTenantTables(slug);
+  const { projects, tasks } = getTenantTables(slug);
 
   const [row] = await db
     .select({
       ...getTableColumns(projects),
+      ...taskProgressColumns(projects, tasks),
       assignedPmName: tenantUsers.name,
     })
     .from(projects)
@@ -115,6 +195,12 @@ export async function createProject(slug: string, dto: CreateProjectDto) {
       clientName: dto.clientName?.trim() ?? null,
       description: dto.description?.trim() ?? null,
       assignedPmId: dto.assignedPmId ?? null,
+      assignedSaId: dto.assignedSaId ?? null,
+      assignedFmId: dto.assignedFmId ?? null,
+      consultantId: dto.consultantId ?? null,
+      consultantEmail: dto.consultantEmail?.trim() ?? null,
+      clientEmail: dto.clientEmail?.trim() ?? null,
+      clientMobile: dto.clientMobile?.trim() ?? null,
     })
     .returning({ id: projects.id });
 
@@ -144,24 +230,18 @@ export async function updateProject(
     .update(projects)
     .set({
       ...(dto.name !== undefined && { name: dto.name.trim() }),
-      ...(dto.location !== undefined && {
-        location: dto.location?.trim() ?? null,
-      }),
-      ...(dto.budget !== undefined && {
-        budget: dto.budget != null ? String(dto.budget) : null,
-      }),
-      ...(dto.handoverDate !== undefined && {
-        handoverDate: dto.handoverDate ?? null,
-      }),
-      ...(dto.clientName !== undefined && {
-        clientName: dto.clientName?.trim() ?? null,
-      }),
-      ...(dto.description !== undefined && {
-        description: dto.description?.trim() ?? null,
-      }),
-      ...(dto.assignedPmId !== undefined && {
-        assignedPmId: dto.assignedPmId ?? null,
-      }),
+      ...(dto.location !== undefined && { location: dto.location?.trim() ?? null }),
+      ...(dto.budget !== undefined && { budget: dto.budget != null ? String(dto.budget) : null }),
+      ...(dto.handoverDate !== undefined && { handoverDate: dto.handoverDate ?? null }),
+      ...(dto.clientName !== undefined && { clientName: dto.clientName?.trim() ?? null }),
+      ...(dto.description !== undefined && { description: dto.description?.trim() ?? null }),
+      ...(dto.assignedPmId !== undefined && { assignedPmId: dto.assignedPmId ?? null }),
+      ...(dto.assignedSaId !== undefined && { assignedSaId: dto.assignedSaId ?? null }),
+      ...(dto.assignedFmId !== undefined && { assignedFmId: dto.assignedFmId ?? null }),
+      ...(dto.consultantId !== undefined && { consultantId: dto.consultantId ?? null }),
+      ...(dto.consultantEmail !== undefined && { consultantEmail: dto.consultantEmail?.trim() ?? null }),
+      ...(dto.clientEmail !== undefined && { clientEmail: dto.clientEmail?.trim() ?? null }),
+      ...(dto.clientMobile !== undefined && { clientMobile: dto.clientMobile?.trim() ?? null }),
     })
     .where(eq(projects.id, id));
 

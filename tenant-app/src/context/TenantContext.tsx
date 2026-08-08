@@ -21,7 +21,7 @@ interface TenantContextValue {
 }
 
 const FALLBACK: TenantConfig = {
-  name: "Facet",
+  name: "Archline",
   slug: "",
   logo: null,
   colorCode: "#3b82f6",

@@ -5,9 +5,14 @@
  *
  * Tenant portal login page.
  *
- * Tenant identification is email-domain-based — no slug or env var needed.
- * As the user finishes typing their email (on blur), the domain is extracted
- * and the tenant config is fetched to apply branding before they submit.
+ * Tenant identification is email-domain-based by default — no slug or env
+ * var needed. As the user finishes typing their email (on blur), the domain
+ * is extracted and the tenant config is fetched to apply branding before
+ * they submit. Firms on a shared free-mail provider (Gmail, Outlook.com,
+ * etc.) can't be resolved by domain alone, so when that lookup fails and the
+ * domain is on the free-mail list, a "Workspace ID" field is revealed.
+ * A `?workspace=` query param pre-fills it so a returning user on a
+ * bookmarked/emailed link never has to see or fill in the extra field.
  *
  * Error codes mapped to user messages:
  *   INVALID_CREDENTIALS → generic wrong email/password message
@@ -15,35 +20,80 @@
  *   USER_INACTIVE        → user account disabled; contact admin
  */
 
-import { useState, FormEvent } from "react";
+import { useState, useEffect, FormEvent, Suspense } from "react";
 import Image from "next/image";
-import { useRouter } from "next/navigation";
+import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
 import { authApi, tenantApi } from "@/lib/api";
 import { saveAuth } from "@/lib/auth";
 import { useTenant } from "@/context/TenantContext";
 import { Eye, EyeOff, Loader2 } from "lucide-react";
+import { isFreeMailDomain } from "@/lib/freeMailDomains";
 import type { TenantConfig } from "@/types";
 
 export default function LoginPage() {
+  return (
+    <Suspense fallback={null}>
+      <LoginForm />
+    </Suspense>
+  );
+}
+
+function LoginForm() {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const { config, setConfig } = useTenant();
+
+  const initialWorkspace = searchParams.get("workspace")?.trim() ?? "";
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [workspace, setWorkspace] = useState(initialWorkspace);
+  const [showWorkspaceField, setShowWorkspaceField] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const passwordChanged = searchParams.get("changed") === "1";
+
+  // A pre-filled workspace (bookmarked/emailed link) applies branding
+  // immediately, without waiting for the user to type an email first.
+  useEffect(() => {
+    if (!initialWorkspace) return;
+    tenantApi.getConfigBySlug(initialWorkspace).then((res) => {
+      if (res.success) setConfig(res.data as TenantConfig);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   /**
    * On email field blur: extract the domain and fetch tenant branding.
-   * If the domain is recognised the logo and primary colour update immediately.
-   * Silently ignored if the domain is unknown — the login error handles that.
+   * If the domain is recognised the logo and primary colour update
+   * immediately. If it isn't, and the domain belongs to a shared free-mail
+   * provider, reveal the Workspace ID field instead of failing silently
+   * (unless a workspace was already supplied via the query param).
    */
   async function handleEmailBlur() {
-    const domain = email.trim().split("@")[1];
+    const domain = email.trim().split("@")[1]?.toLowerCase();
     if (!domain) return;
 
     const res = await tenantApi.getConfigByDomain(domain);
+    if (res.success) {
+      setConfig(res.data as TenantConfig);
+      setShowWorkspaceField(false);
+      return;
+    }
+
+    if (!initialWorkspace && isFreeMailDomain(domain)) {
+      setShowWorkspaceField(true);
+    }
+  }
+
+  async function handleWorkspaceBlur() {
+    const slug = workspace.trim();
+    if (!slug) return;
+
+    const res = await tenantApi.getConfigBySlug(slug);
     if (res.success) {
       setConfig(res.data as TenantConfig);
     }
@@ -55,7 +105,7 @@ export default function LoginPage() {
     setLoading(true);
 
     try {
-      const res = await authApi.login(email.trim(), password);
+      const res = await authApi.login(email.trim(), password, workspace.trim() || undefined);
 
       if (!res.success) {
         const code = res.error?.code;
@@ -68,7 +118,7 @@ export default function LoginPage() {
       }
 
       saveAuth(res.data.token, res.data.user, res.data.tenant as TenantConfig);
-      router.push("/dashboard");
+      router.push(res.data.user.mustChangePassword ? "/change-password" : "/dashboard");
     } catch {
       setError("Unable to connect to the server. Please try again.");
     } finally {
@@ -110,6 +160,11 @@ export default function LoginPage() {
 
           {/* Form */}
           <form onSubmit={handleSubmit} className="space-y-4">
+            {passwordChanged && (
+              <div className="rounded-lg bg-green-50 border border-green-200 px-4 py-3 text-sm text-green-700">
+                Password set successfully. Please sign in with your new password.
+              </div>
+            )}
             {error && (
               <div className="rounded-lg bg-red-50 border border-red-200 px-4 py-3 text-sm text-red-700">
                 {error}
@@ -141,13 +196,48 @@ export default function LoginPage() {
               />
             </div>
 
+            {showWorkspaceField && !initialWorkspace && (
+              <div>
+                <label
+                  htmlFor="workspace"
+                  className="block text-sm font-medium text-gray-700 mb-1"
+                >
+                  Workspace ID
+                </label>
+                <input
+                  id="workspace"
+                  type="text"
+                  autoComplete="off"
+                  required
+                  value={workspace}
+                  onChange={(e) => setWorkspace(e.target.value)}
+                  onBlur={handleWorkspaceBlur}
+                  className="w-full rounded-lg border border-gray-300 px-3 py-2.5 text-sm text-gray-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:border-transparent transition"
+                  placeholder="your-company"
+                />
+                <p className="mt-1 text-xs text-gray-400">
+                  We couldn&apos;t match your email to an organisation automatically.
+                  Ask your administrator for your workspace ID.
+                </p>
+              </div>
+            )}
+
             <div>
-              <label
-                htmlFor="password"
-                className="block text-sm font-medium text-gray-700 mb-1"
-              >
-                Password
-              </label>
+              <div className="flex items-center justify-between mb-1">
+                <label
+                  htmlFor="password"
+                  className="block text-sm font-medium text-gray-700"
+                >
+                  Password
+                </label>
+                <Link
+                  href="/forgot-password"
+                  className="text-xs font-medium hover:underline"
+                  style={{ color: "var(--color-primary)" }}
+                >
+                  Forgot password?
+                </Link>
+              </div>
               <div className="relative">
                 <input
                   id="password"
@@ -195,7 +285,7 @@ export default function LoginPage() {
 
         <p className="mt-6 text-center text-xs text-gray-400">
           Powered by{" "}
-          <span className="font-medium text-gray-500">Facet</span> —
+          <span className="font-medium text-gray-500">Archline</span> —
           Xovo Systems
         </p>
       </div>

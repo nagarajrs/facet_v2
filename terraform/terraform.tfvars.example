@@ -1,0 +1,82 @@
+# ── terraform.tfvars.example ──────────────────────────────────────────────────
+# Copy this file to terraform.tfvars and fill in your values.
+# terraform.tfvars is git-ignored — never commit it.
+#
+# First-time workflow:
+#   1. cp terraform.tfvars.example terraform.tfvars
+#   2. Fill in the values below
+#   3. terraform init
+#   4. terraform apply -target=aws_ecr_repository.backend \
+#                      -target=aws_ecr_repository.frontend \
+#                      -target=aws_ecr_repository.tenant_app
+#   5. Build and push images (see `docker_push_commands` output)
+#   6. terraform apply
+
+# ── AWS ───────────────────────────────────────────────────────────────────────
+
+aws_region  = "us-east-1"
+project     = "archline"
+environment = "production"   # used in resource names and tags
+
+# ── Networking ────────────────────────────────────────────────────────────────
+
+vpc_cidr           = "10.0.0.0/16"
+single_nat_gateway = true    # set false for HA (doubles NAT cost)
+
+# ── Domain & DNS ──────────────────────────────────────────────────────────────
+# Leave domain_name empty to skip HTTPS setup and use the raw ALB DNS name.
+# When set, Terraform creates a wildcard ACM cert and Route53 records.
+
+domain_name       = "archline.dev"    # e.g. archline.dev
+admin_subdomain   = "admin"           # → admin.archline.dev
+api_subdomain     = "api"             # → api.archline.dev
+tenant_subdomain  = "app"             # → app.archline.dev
+
+# Route53 hosted zone ID for domain_name.
+# Find it: aws route53 list-hosted-zones-by-name --dns-name archline.dev
+# Leave empty to look it up automatically by domain_name (recommended when the
+# zone already exists in this account).
+route53_zone_id = ""
+
+# ── Database ──────────────────────────────────────────────────────────────────
+
+db_name              = "archline_db"
+db_username          = "archline_admin"
+db_password          = "CHANGE_ME_use_a_strong_random_password"   # min 16 chars
+db_instance_class    = "db.t3.micro"    # db.t3.small or larger for production
+db_allocated_storage = 20              # GiB — auto-scales up to 5×
+db_multi_az          = false           # set true for production HA
+db_deletion_protection = true
+
+# ── Secrets ───────────────────────────────────────────────────────────────────
+
+jwt_secret = "CHANGE_ME_use_a_64_char_random_string"
+
+# ── S3 ────────────────────────────────────────────────────────────────────────
+
+s3_bucket_name    = "archline-datastore-<account-id>"   # globally unique — suffix with your AWS account ID
+create_s3_bucket  = true    # set false if the bucket already exists and import it
+
+# ── Email & SMS ───────────────────────────────────────────────────────────────
+
+ses_from_email = "noreply@archline.dev"   # must be verified in SES
+sns_sender_id  = "Archline"               # shown as SMS sender (some regions only)
+
+# ── ECS Service Sizing ────────────────────────────────────────────────────────
+# CPU units: 256=0.25vCPU  512=0.5vCPU  1024=1vCPU
+# Memory: MB
+
+backend_cpu           = 512
+backend_memory        = 1024
+backend_desired_count = 1
+backend_image_tag     = "latest"
+
+frontend_cpu           = 256
+frontend_memory        = 512
+frontend_desired_count = 1
+frontend_image_tag     = "latest"
+
+tenant_cpu           = 256
+tenant_memory        = 512
+tenant_desired_count = 1
+tenant_image_tag     = "latest"

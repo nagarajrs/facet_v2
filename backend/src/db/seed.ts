@@ -1,7 +1,7 @@
 /**
  * src/db/seed.ts
  *
- * Database seeder for Facet v2.
+ * Database seeder for Archline.
  *
  * Creates (idempotently via onConflictDoNothing):
  *   - One default Xovo Systems admin account.
@@ -16,8 +16,9 @@
  */
 
 import bcrypt from "bcryptjs";
+import { sql } from "drizzle-orm";
 import { db } from "../config/database";
-import { admins, pricingPlans, roles } from "./schema";
+import { admins, pricingPlans, roles, documentTags } from "./schema";
 import { provisionAllTenantSchemas } from "../services/tenantProvisioningService";
 
 /** bcrypt salt rounds — 10 is the industry-standard security/performance balance. */
@@ -36,39 +37,69 @@ const DEFAULT_ADMIN = {
 /**
  * System roles seeded by Xovo Systems.
  * isSystem = true protects these from deletion via the API.
- * Tenant admins will assign these roles to their staff in the future tenant portal.
+ *
+ * These roles serve two purposes:
+ *   1. Employee role (tenant_users.roleId) — gates non-document actions (RBAC middleware).
+ *   2. Project role (project_members.roleId) — determines folder/file document permissions.
+ *
+ * The "Client" role is special: locked to invited external clients, never assignable
+ * as an employee role, and cannot be changed once set on a project member.
  */
 const DEFAULT_ROLES = [
   {
-    name: "Tenant Admin",
-    description:
-      "Full administrative access to the tenant portal. Can manage users, projects, and settings.",
-    isSystem: true,
-  },
-  {
-    name: "HR Manager",
-    description:
-      "Can add, edit, and deactivate employee accounts. Cannot create projects or access financial data.",
-    isSystem: true,
-  },
-  {
     name: "Project Manager",
-    description:
-      "Can create and manage projects, assign team members, and track deliverables.",
+    description: "Leads projects. Has full document access bypass on assigned projects.",
+    isSystem: true,
+  },
+  {
+    name: "Senior Architect",
+    description: "Second-stage approver for Design documents. Document access controlled per project.",
+    isSystem: true,
+  },
+  {
+    name: "Finance Manager",
+    description: "Second-stage approver for Finance documents. Document access controlled per project.",
+    isSystem: true,
+  },
+  {
+    name: "Engineer",
+    description: "Technical contributor on projects. Document access controlled per project.",
     isSystem: true,
   },
   {
     name: "Architect",
-    description:
-      "Can view and contribute to assigned projects, upload drawings, and log time.",
+    description: "Design contributor on projects. Document access controlled per project.",
     isSystem: true,
   },
   {
-    name: "Viewer",
-    description:
-      "Read-only access to projects and reports. Cannot create or modify any records.",
+    name: "Consultant",
+    description: "External or part-time reviewer. Document access controlled per project.",
     isSystem: true,
   },
+  {
+    name: "Client",
+    description: "External client invited to specific projects. Read-only by default. Cannot be changed.",
+    isSystem: true,
+  },
+  {
+    name: "HR Manager",
+    description: "Can add, edit, and deactivate employee accounts. Document access controlled per project.",
+    isSystem: true,
+  },
+  {
+    name: "HR",
+    description: "HR team member. Document access controlled per project.",
+    isSystem: true,
+  },
+];
+
+const DEFAULT_DOCUMENT_TAGS = [
+  "Design",
+  "Plans",
+  "Structural",
+  "Finance",
+  "Contract",
+  "BOQ",
 ];
 
 /**
@@ -167,13 +198,28 @@ async function main(): Promise<void> {
   }
 
   // ── Roles ──────────────────────────────────────────────────────────────────
+  // All seeded roles are system roles (tenantId omitted → NULL), so the
+  // conflict target must match the partial unique index that actually
+  // governs system-role names (roles_system_name_unique, WHERE tenant_id IS
+  // NULL) — a bare `target: roles.name` no longer matches anything, since
+  // the old table-wide UNIQUE(name) constraint was replaced by that index.
   for (const role of DEFAULT_ROLES) {
     await db
       .insert(roles)
       .values(role)
-      .onConflictDoNothing({ target: roles.name });
+      .onConflictDoNothing({ target: roles.name, where: sql`${roles.tenantId} is null` });
 
     console.log(`✅ Role seeded: ${role.name}`);
+  }
+
+  // ── Document tags ──────────────────────────────────────────────────────────
+  for (const tagName of DEFAULT_DOCUMENT_TAGS) {
+    await db
+      .insert(documentTags)
+      .values({ name: tagName })
+      .onConflictDoNothing({ target: documentTags.name });
+
+    console.log(`✅ Document tag seeded: ${tagName}`);
   }
 
   // ── Tenant schema migrations ───────────────────────────────────────────────

@@ -5,12 +5,14 @@
  *
  * Columns:
  *   Firm        – logo thumbnail + brand color swatch, name, slug
- *   Domain      – primary domain (or "—" if not set)
+ *   Domain      – primary domain, or "Workspace: {slug}" for free-mail-provider tenants
  *   Email       – primary contact email
- *   Status      – inline dropdown to change lifecycle status
+ *   Status      – inline dropdown (ACTIVE/TRIAL/SUSPENDED only) or a read-only
+ *                 badge for PENDING_DELETION/DELETED — those two are only
+ *                 reachable via the guarded actions in TenantDetailPanel
  *   Plan        – assigned pricing plan name + price
  *   Created     – formatted creation date
- *   Actions     – delete button
+ *   Actions     – Edit + Manage (opens the detail panel, where deletion lives)
  */
 
 "use client";
@@ -41,21 +43,27 @@ interface TenantTableProps {
 
 /**
  * Status options available in the inline status dropdown.
- * Maps display labels to TenantStatus enum values.
+ * PENDING_DELETION and DELETED are deliberately excluded — those are only
+ * reachable via the dedicated request-deletion/purge actions in
+ * TenantDetailPanel, never a casual dropdown selection. INACTIVE is
+ * deprecated (superseded by SUSPENDED) and excluded from new writes too.
  */
 const STATUS_OPTIONS: { label: string; value: TenantStatus }[] = [
   { label: "Active",    value: "ACTIVE" },
   { label: "Trial",     value: "TRIAL" },
   { label: "Suspended", value: "SUSPENDED" },
-  { label: "Inactive",  value: "INACTIVE" },
 ];
+
+/** Statuses whose row still shows the editable dropdown; everything else shows a read-only badge. */
+const EDITABLE_STATUSES: TenantStatus[] = ["ACTIVE", "TRIAL", "SUSPENDED"];
 
 /**
  * TenantTable component.
  *
  * Renders a responsive table with inline action controls.
- * Status changes fire immediately via PATCH /api/tenants/:id/status.
- * Deletion is confirmed before calling DELETE /api/tenants/:id.
+ * Status changes fire immediately via PATCH /api/tenants/:id/status
+ * (restricted to ACTIVE/TRIAL/SUSPENDED). Deletion — request-deletion,
+ * cancel-deletion, purge — lives in TenantDetailPanel, opened via "Manage".
  *
  * @param tenants   - Array of tenant records to display.
  * @param onRefresh - Callback to reload the tenant list after mutations.
@@ -80,26 +88,6 @@ export default function TenantTable({ tenants, onRefresh, onView, onEdit }: Tena
       onRefresh();
     } catch {
       alert("Failed to update tenant status. Please try again.");
-    } finally {
-      setLoadingId(null);
-    }
-  }
-
-  /**
-   * Confirms and then permanently deletes a tenant record.
-   *
-   * @param id   - The tenant's CUID.
-   * @param name - The tenant's display name (shown in the confirm dialog).
-   */
-  async function handleDelete(id: string, name: string): Promise<void> {
-    if (!window.confirm(`Delete "${name}"? This cannot be undone.`)) return;
-
-    setLoadingId(id);
-    try {
-      await api.delete(`/tenants/${id}`);
-      onRefresh();
-    } catch {
-      alert("Failed to delete tenant. Please try again.");
     } finally {
       setLoadingId(null);
     }
@@ -195,7 +183,13 @@ export default function TenantTable({ tenants, onRefresh, onView, onEdit }: Tena
 
                 {/* ── Domain ───────────────────────────────────────────── */}
                 <td className="px-5 py-4 text-sm text-gray-600">
-                  <span className="font-mono text-xs">{tenant.domain}</span>
+                  {tenant.domain ? (
+                    <span className="font-mono text-xs">{tenant.domain}</span>
+                  ) : (
+                    <span className="text-xs text-gray-400 italic" title="Shared email provider — logs in via workspace slug">
+                      Workspace: {tenant.slug}
+                    </span>
+                  )}
                 </td>
 
                 {/* ── Email ────────────────────────────────────────────── */}
@@ -205,22 +199,30 @@ export default function TenantTable({ tenants, onRefresh, onView, onEdit }: Tena
 
                 {/* ── Status badge + inline dropdown ────────────────────── */}
                 <td className="px-5 py-4">
-                  <select
-                    value={tenant.status}
-                    disabled={isLoading}
-                    onChange={(e) =>
-                      handleStatusChange(tenant.id, e.target.value as TenantStatus)
-                    }
-                    className={`text-xs font-medium px-2 py-1 rounded-full border-0 cursor-pointer
-                                focus:outline-none focus:ring-2 focus:ring-brand-500
-                                ${getTenantStatusColor(tenant.status)}`}
-                  >
-                    {STATUS_OPTIONS.map((opt) => (
-                      <option key={opt.value} value={opt.value}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
+                  {EDITABLE_STATUSES.includes(tenant.status) ? (
+                    <select
+                      value={tenant.status}
+                      disabled={isLoading}
+                      onChange={(e) =>
+                        handleStatusChange(tenant.id, e.target.value as TenantStatus)
+                      }
+                      className={`text-xs font-medium px-2 py-1 rounded-full border-0 cursor-pointer
+                                  focus:outline-none focus:ring-2 focus:ring-brand-500
+                                  ${getTenantStatusColor(tenant.status)}`}
+                    >
+                      {STATUS_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <span
+                      className={`inline-block text-xs font-medium px-2 py-1 rounded-full ${getTenantStatusColor(tenant.status)}`}
+                    >
+                      {tenant.status.charAt(0) + tenant.status.slice(1).toLowerCase().replace("_", " ")}
+                    </span>
+                  )}
                 </td>
 
                 {/* ── Assigned plan ────────────────────────────────────── */}
@@ -242,7 +244,7 @@ export default function TenantTable({ tenants, onRefresh, onView, onEdit }: Tena
                   {formatDate(tenant.createdAt)}
                 </td>
 
-                {/* ── Actions: Edit + Delete ───────────────────────────── */}
+                {/* ── Actions: Edit + View (deletion lives in the detail panel) ── */}
                 <td className="px-5 py-4">
                   <div className="flex items-center gap-3">
                     <button
@@ -255,12 +257,12 @@ export default function TenantTable({ tenants, onRefresh, onView, onEdit }: Tena
                     </button>
                     <span className="text-gray-200 select-none">|</span>
                     <button
-                      onClick={() => handleDelete(tenant.id, tenant.name)}
+                      onClick={() => onView(tenant)}
                       disabled={isLoading}
-                      className="text-xs text-red-500 hover:text-red-700 font-medium transition
+                      className="text-xs text-gray-500 hover:text-gray-700 font-medium transition
                                  disabled:opacity-40 disabled:cursor-not-allowed"
                     >
-                      Delete
+                      Manage
                     </button>
                   </div>
                 </td>

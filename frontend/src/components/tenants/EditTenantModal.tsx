@@ -66,7 +66,7 @@ export default function EditTenantModal({
   // ── Section 1: Firm Details ───────────────────────────────────────────────
   const [name, setName]       = useState(tenant.name);
   const [email, setEmail]     = useState(tenant.email);
-  const [domain, setDomain]   = useState(tenant.domain);
+  const [domain, setDomain]   = useState(tenant.domain ?? "");
   const [phone, setPhone]     = useState(tenant.phone ?? "");
   const [address, setAddress] = useState(tenant.address ?? "");
 

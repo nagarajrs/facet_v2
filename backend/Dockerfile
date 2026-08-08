@@ -1,6 +1,6 @@
 # =============================================================================
 # backend/Dockerfile
-# Multi-stage Dockerfile for the Facet backend (Express + TypeScript).
+# Multi-stage Dockerfile for the Archline backend (Express + TypeScript).
 #
 # Stages:
 #   base        – Common Node.js base with dependencies installed.
@@ -50,9 +50,11 @@ FROM node:20-alpine AS production
 
 WORKDIR /app
 
-# Production dependencies only
+# Production dependencies only, plus drizzle-kit — the startup CMD below runs
+# `drizzle-kit migrate`, and npx cannot resolve it from drizzle.config.ts's
+# require context if it's only installed on-demand into npx's own cache.
 COPY package*.json ./
-RUN npm ci --omit=dev
+RUN npm ci --omit=dev && npm install --no-save drizzle-kit@^0.31.0
 
 # Copy migration files — needed by `drizzle-kit migrate` on startup
 COPY --from=builder /app/drizzle ./drizzle/

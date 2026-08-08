@@ -6,7 +6,7 @@
  * The JWT is stored in a browser cookie (not httpOnly — set by JavaScript)
  * so that Next.js middleware can read it server-side to protect routes.
  *
- * Cookie name: facet_admin_token
+ * Cookie name: archline_admin_token
  * Cookie path: /  (accessible across the whole admin console)
  */
 
@@ -14,10 +14,10 @@ import Cookies from "js-cookie";
 import { Admin } from "@/types";
 
 /** Name of the cookie that stores the admin JWT. */
-const TOKEN_COOKIE = "facet_admin_token";
+const TOKEN_COOKIE = "archline_admin_token";
 
 /** Name of the cookie that stores a minimal admin profile for UI display. */
-const ADMIN_COOKIE = "facet_admin_profile";
+const ADMIN_COOKIE = "archline_admin_profile";
 
 /** Cookie expiry in days — aligned with the backend's 8-hour JWT lifetime. */
 const COOKIE_EXPIRY_DAYS = 1;

@@ -16,7 +16,7 @@
  *   - Pagination
  */
 
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo, Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import { Search, Plus, Loader2, Trash2 } from "lucide-react";
 import { tasksApi, projectsApi, usersApi } from "@/lib/api";
@@ -36,6 +36,14 @@ const STATUS_OPTIONS: { value: TaskStatus; label: string }[] = [
 ];
 
 export default function TasksPage() {
+  return (
+    <Suspense fallback={null}>
+      <TasksPageInner />
+    </Suspense>
+  );
+}
+
+function TasksPageInner() {
   const searchParams = useSearchParams();
 
   const [search, setSearch] = useState("");

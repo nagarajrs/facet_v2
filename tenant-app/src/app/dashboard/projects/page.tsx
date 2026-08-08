@@ -22,6 +22,7 @@ import { canCreateProjects } from "@/types";
 import ProjectTable from "@/components/projects/ProjectTable";
 import ProjectCard, { AddProjectCard } from "@/components/projects/ProjectCard";
 import ProjectForm from "@/components/projects/ProjectForm";
+import BudgetAccessModal from "@/components/projects/BudgetAccessModal";
 import type { Project, ProjectFormData } from "@/types";
 
 const PAGE_SIZE = 20;
@@ -46,6 +47,9 @@ export default function ProjectsPage() {
   // Delete confirm state
   const [deleteTarget, setDeleteTarget] = useState<Project | null>(null);
   const [deleting, setDeleting] = useState(false);
+
+  // Budget access modal state
+  const [budgetAccessTarget, setBudgetAccessTarget] = useState<Project | null>(null);
 
   const canCreate = useMemo(() => canCreateProjects(getStoredUser()), []);
 
@@ -211,6 +215,7 @@ export default function ProjectsPage() {
           projects={projects}
           onEdit={openEdit}
           onDelete={(p) => setDeleteTarget(p)}
+          onManageBudgetAccess={(p) => setBudgetAccessTarget(p)}
           offset={offset}
         />
       )}
@@ -224,6 +229,7 @@ export default function ProjectsPage() {
               project={p}
               onEdit={openEdit}
               onDelete={(proj) => setDeleteTarget(proj)}
+              onManageBudgetAccess={(proj) => setBudgetAccessTarget(proj)}
             />
           ))}
           {canCreate && <AddProjectCard onClick={openCreate} />}
@@ -267,6 +273,18 @@ export default function ProjectsPage() {
           onClose={() => {
             setFormOpen(false);
             setEditTarget(null);
+          }}
+        />
+      )}
+
+      {/* Budget access modal */}
+      {budgetAccessTarget && (
+        <BudgetAccessModal
+          project={budgetAccessTarget}
+          onClose={() => setBudgetAccessTarget(null)}
+          onSaved={() => {
+            setBudgetAccessTarget(null);
+            loadProjects();
           }}
         />
       )}

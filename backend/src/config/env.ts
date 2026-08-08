@@ -86,4 +86,25 @@ export const env = {
    * Not used directly in S3 API calls; the SDK resolves the bucket via name.
    */
   AWS_ACCOUNT_ID: optionalEnv("AWS_ACCOUNT_ID", ""),
+
+  /**
+   * Explicit AWS credentials — for local development only.
+   * In production (ECS/EC2) leave these unset; the SDK will automatically
+   * use the attached IAM role via the instance/task metadata service.
+   */
+  AWS_ACCESS_KEY_ID: optionalEnv("AWS_ACCESS_KEY_ID", ""),
+  AWS_SECRET_ACCESS_KEY: optionalEnv("AWS_SECRET_ACCESS_KEY", ""),
+
+  // ── AWS SES (email) ───────────────────────────────────────────────────────
+  /** Verified sender address in AWS SES. Must be domain-verified. */
+  SES_FROM_EMAIL: optionalEnv("SES_FROM_EMAIL", "noreply@archline.dev"),
+
+  // ── AWS SNS (SMS) ─────────────────────────────────────────────────────────
+  // SMS is sent via AWS SNS Transactional. Credentials come from the same
+  // IAM role used for S3; no additional keys are required.
+  /** Sender ID shown on SMS messages (max 11 alphanumeric chars). */
+  SNS_SENDER_ID: optionalEnv("SNS_SENDER_ID", "Archline"),
+
+  /** Distribution address for internal Xovo Systems tenant-deletion alerts. */
+  INTERNAL_ALERTS_EMAIL: optionalEnv("INTERNAL_ALERTS_EMAIL", "internal-alerts@archline.dev"),
 } as const;

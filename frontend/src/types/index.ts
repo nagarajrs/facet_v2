@@ -1,7 +1,7 @@
 /**
  * src/types/index.ts
  *
- * Shared TypeScript types for the Facet frontend.
+ * Shared TypeScript types for the Archline frontend.
  * These mirror the backend's data shapes so the frontend has full type safety
  * when working with API responses.
  */
@@ -60,7 +60,20 @@ export interface LoginResponse {
 /**
  * Lifecycle status values matching the backend TenantStatus enum.
  */
-export type TenantStatus = "ACTIVE" | "SUSPENDED" | "TRIAL" | "INACTIVE";
+/**
+ * INACTIVE is deprecated (superseded by SUSPENDED) — kept only so existing/
+ * legacy rows still type-check; new writes never use it (see VALID_STATUSES
+ * on the backend and STATUS_OPTIONS in TenantTable.tsx). PENDING_DELETION and
+ * DELETED are reachable only via the dedicated request-deletion/purge flows,
+ * never the generic status dropdown.
+ */
+export type TenantStatus =
+  | "ACTIVE"
+  | "SUSPENDED"
+  | "TRIAL"
+  | "INACTIVE"
+  | "PENDING_DELETION"
+  | "DELETED";
 
 /**
  * A tenant record as returned by the API (includes nested plan summary).
@@ -74,8 +87,10 @@ export interface Tenant {
   address: string | null;
   /** Public URL of the firm's logo (S3 URL or external URL), or null. */
   logo: string | null;
-  /** Tenant's primary domain (e.g. "acmearchitects.com") — always set. */
-  domain: string;
+  /** Tenant's primary domain (e.g. "acmearchitects.com") — null for free-mail-provider tenants, who log in via workspace slug instead. */
+  domain: string | null;
+  /** True if this tenant's domain is a shared free-mail provider (Gmail, Outlook.com, etc.) — see backend/src/config/freeMailDomains.ts. */
+  isFreeMailDomain: boolean;
   /** Brand hex color code (e.g. "#1A2B3C"), or null. */
   colorCode: string | null;
   status: TenantStatus;
@@ -86,6 +101,13 @@ export interface Tenant {
     price: string; // Decimal serialized as string by Prisma
     currency: string;
   } | null;
+  // ── Deletion lifecycle ──────────────────────────────────────────────────
+  pendingDeletionAt: string | null;
+  scheduledPurgeAt: string | null;
+  readyToPurge: boolean;
+  readyToPurgeAt: string | null;
+  deletedAt: string | null;
+  deletionReason: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -172,6 +194,8 @@ export interface Role {
   description: string | null;
   /** True for system roles seeded by Xovo Systems — cannot be deleted. */
   isSystem: boolean;
+  /** Always null for roles the admin console can see — a non-null value marks a tenant's own custom role. */
+  tenantId: string | null;
   createdAt: string;
   updatedAt: string;
 }

@@ -230,6 +230,18 @@ export interface CreateProjectDto {
   description?: string;
   /** tenant_users.id of the assigned Project Manager. */
   assignedPmId?: string;
+  /** tenant_users.id of the assigned Senior Architect. */
+  assignedSaId?: string;
+  /** tenant_users.id of the assigned Finance Manager. */
+  assignedFmId?: string;
+  /** tenant_users.id of an internal consultant (has system account). */
+  consultantId?: string;
+  /** Email for an external consultant (no system account). */
+  consultantEmail?: string;
+  /** Client contact email — receives magic link for document approval. */
+  clientEmail?: string;
+  /** Client contact mobile in E.164 format (e.g. +919876543210) — receives SMS. */
+  clientMobile?: string;
 }
 
 /**
@@ -244,6 +256,65 @@ export interface UpdateProjectDto {
   clientName?: string | null;
   description?: string | null;
   assignedPmId?: string | null;
+  assignedSaId?: string | null;
+  assignedFmId?: string | null;
+  consultantId?: string | null;
+  consultantEmail?: string | null;
+  clientEmail?: string | null;
+  clientMobile?: string | null;
+}
+
+// ── Document workflow ─────────────────────────────────────────────────────────
+
+/** Body for POST /api/tenant/projects/:id/documents/upload-url */
+export interface CreateUploadUrlDto {
+  folderId?: string | null;
+  fileName: string;
+  mimeType: string;
+  tags?: string[];
+  documentType?: "DESIGN" | "FINANCE" | null;
+}
+
+/** Body for POST /api/tenant/projects/:id/documents/files/:fileId/confirm-upload */
+export interface ConfirmUploadDto {
+  versionId: string;
+  sizeBytes: number;
+}
+
+/** Body for POST /api/tenant/projects/:id/documents/files/:fileId/new-version-url */
+export interface NewVersionUploadUrlDto {
+  mimeType: string;
+}
+
+/** Body for POST /api/tenant/projects/:id/documents/files/:fileId/confirm-new-version */
+export interface ConfirmNewVersionDto {
+  versionId: string;
+  sizeBytes: number;
+}
+
+/** Body for POST /api/tenant/projects/:id/documents/files/:fileId/restore-version */
+export interface RestoreVersionDto {
+  versionId: string;
+}
+
+/** Body for POST /api/tenant/projects/:id/documents/files/:fileId/approve or /reject */
+export interface ApprovalDecisionDto {
+  decision: "APPROVE" | "REJECT";
+  comment: string;
+}
+
+/** Body for POST /api/public/review/:token */
+export interface MagicLinkDecisionDto {
+  decision: "APPROVE" | "REJECT";
+  comment?: string;
+}
+
+/** Body for POST /api/tenant/projects/:id/documents/folders */
+export interface CreateFolderDto {
+  name: string;
+  parentId?: string | null;
+  tags?: string[];
+  documentType?: "DESIGN" | "FINANCE" | null;
 }
 
 // ── Employee ──────────────────────────────────────────────────────────────────
@@ -309,6 +380,73 @@ export interface UpdateTaskDto {
   priority?: TaskPriority;
   assignedToId?: string | null;
   dueDate?: string | null;
+}
+
+// ── Permission system ─────────────────────────────────────────────────────────
+
+/** Body for POST /api/tenant/projects/:id/members */
+export interface AddMemberDto {
+  userId: string;
+  /** roles.id to assign on this project. Client role is blocked — use client invite instead. */
+  roleId: string;
+}
+
+/** Body for DELETE /api/tenant/projects/:id/members/:memberId — no body required. */
+
+/** Body for POST /api/tenant/projects/:id/documents/folders/:folderId/permissions */
+export interface SetFolderPermissionDto {
+  roleId: string;
+  /** NOT_SET | NONE | VIEWER | FULL */
+  permission: string;
+}
+
+/** Body for POST /api/tenant/projects/:id/documents/folders/:folderId/push-down */
+export interface PushDownDto {
+  roleId: string;
+  permission: string;
+  /** Folder IDs to skip when pushing down (subtrees excluded). */
+  excludeFolderIds?: string[];
+}
+
+/** Body for PATCH /api/tenant/projects/:id/documents/folders/:folderId/inheritance */
+export interface ToggleInheritanceDto {
+  stopInheritance: boolean;
+}
+
+/** Body for POST /api/tenant/projects/:id/documents/files/:fileId/permissions */
+export interface SetFilePermissionDto {
+  roleId: string;
+  permission: string;
+}
+
+// ── Audit log ─────────────────────────────────────────────────────────────────
+
+/** Query params for GET /api/tenant/projects/:id/audit */
+export interface AuditQueryDto {
+  entityId?: string;
+  entityType?: "FOLDER" | "FILE";
+  changeType?: string;
+  /** ISO 8601 date string */
+  fromDate?: string;
+  /** ISO 8601 date string */
+  toDate?: string;
+  limit?: number;
+  offset?: number;
+}
+
+// ── Client invitation ─────────────────────────────────────────────────────────
+
+/** Body for POST /api/tenant/projects/:id/clients/invite */
+export interface InviteClientDto {
+  email: string;
+  name: string;
+  /** Custom expiry in hours. Defaults to 48. */
+  expiresInHours?: number;
+}
+
+/** Body for POST /api/tenant/auth/complete-first-login */
+export interface CompleteFirstLoginDto {
+  newPassword: string;
 }
 
 // ── PricingPlan ──────────────────────────────────────────────────────────────

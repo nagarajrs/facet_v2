@@ -1,7 +1,7 @@
 /**
  * src/server.ts
  *
- * Entry point for the Facet backend server.
+ * Entry point for the Archline backend server.
  *
  * Responsibilities:
  *   - Load and validate environment variables (via config/env.ts).
@@ -13,6 +13,37 @@
 import { env } from "./config/env";
 import { createApp } from "./app";
 import { closePool } from "./config/database";
+import { PutBucketCorsCommand } from "@aws-sdk/client-s3";
+import { s3Client } from "./config/s3";
+
+/**
+ * Configures CORS on the S3 bucket so browsers can PUT presigned upload URLs.
+ * Without this, browser cross-origin PUT requests are blocked before reaching S3.
+ * AllowedOrigins ["*"] is safe here — the presigned URL itself is the security layer.
+ */
+async function configureBucketCors(): Promise<void> {
+  try {
+    await s3Client.send(
+      new PutBucketCorsCommand({
+        Bucket: env.AWS_S3_BUCKET,
+        CORSConfiguration: {
+          CORSRules: [
+            {
+              AllowedHeaders: ["*"],
+              AllowedMethods: ["PUT", "GET"],
+              AllowedOrigins: ["*"],
+              ExposeHeaders: ["ETag"],
+              MaxAgeSeconds: 3600,
+            },
+          ],
+        },
+      })
+    );
+    console.log(`✅ S3 CORS configured on ${env.AWS_S3_BUCKET}`);
+  } catch (err) {
+    console.error("⚠️  Failed to set S3 CORS — presigned uploads may fail from browsers:", err);
+  }
+}
 
 /** The configured Express application instance. */
 const app = createApp();
@@ -21,7 +52,8 @@ const app = createApp();
  * The HTTP server handle — kept in scope so gracefulShutdown can close it.
  */
 const server = app.listen(env.PORT, () => {
-  console.log(`✅ Facet backend running on port ${env.PORT} (${env.NODE_ENV})`);
+  console.log(`✅ Archline backend running on port ${env.PORT} (${env.NODE_ENV})`);
+  configureBucketCors();
 });
 
 /**

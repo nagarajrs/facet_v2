@@ -16,7 +16,7 @@ import { getTenantTables } from "../db/tenantSchema";
 export async function getSummary(slug: string, tenantId: string) {
   const { projects, tasks } = getTenantTables(slug);
 
-  const [taskStatusRows, projectRows, totalEmpRows, activeEmpRows, recentTaskRows] =
+  const [taskStatusRows, projectRows, perProjectTaskRows, totalEmpRows, activeEmpRows, recentTaskRows] =
     await Promise.all([
       // Task counts grouped by status
       db
@@ -26,6 +26,14 @@ export async function getSummary(slug: string, tenantId: string) {
 
       // All projects (used for count + health list)
       db.select().from(projects),
+
+      // Task counts grouped by project + status — projects.tasksDone/tasksTotal
+      // are never written by task create/update/delete, so progress is computed
+      // live here instead of trusting those stored (always-zero) columns.
+      db
+        .select({ projectId: tasks.projectId, status: tasks.status, total: count() })
+        .from(tasks)
+        .groupBy(tasks.projectId, tasks.status),
 
       // Total employees for this tenant
       db
@@ -53,6 +61,14 @@ export async function getSummary(slug: string, tenantId: string) {
     statusMap[row.status] = Number(row.total);
   }
 
+  const progressByProject = new Map<string, { done: number; total: number }>();
+  for (const row of perProjectTaskRows) {
+    const entry = progressByProject.get(row.projectId) ?? { done: 0, total: 0 };
+    entry.total += Number(row.total);
+    if (row.status === "DONE") entry.done += Number(row.total);
+    progressByProject.set(row.projectId, entry);
+  }
+
   return {
     totalProjects: projectRows.length,
     totalTasks: Object.values(statusMap).reduce((s, n) => s + n, 0),
@@ -65,14 +81,17 @@ export async function getSummary(slug: string, tenantId: string) {
 
     // Projects sorted by lowest completion first so at-risk ones appear at the top
     projectHealth: projectRows
-      .map((p) => ({
-        id: p.id,
-        name: p.name,
-        clientName: p.clientName,
-        tasksDone: p.tasksDone,
-        tasksTotal: p.tasksTotal,
-        handoverDate: p.handoverDate,
-      }))
+      .map((p) => {
+        const progress = progressByProject.get(p.id) ?? { done: 0, total: 0 };
+        return {
+          id: p.id,
+          name: p.name,
+          clientName: p.clientName,
+          tasksDone: progress.done,
+          tasksTotal: progress.total,
+          handoverDate: p.handoverDate,
+        };
+      })
       .sort((a, b) => {
         const pA = a.tasksTotal > 0 ? a.tasksDone / a.tasksTotal : 0;
         const pB = b.tasksTotal > 0 ? b.tasksDone / b.tasksTotal : 0;

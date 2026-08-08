@@ -1,7 +1,7 @@
 /**
  * next.config.ts
  *
- * Next.js configuration for the Facet frontend.
+ * Next.js configuration for the Archline frontend.
  * Standalone output mode is used so the Docker image contains only the
  * files needed to run the server — no node_modules in the final image.
  */

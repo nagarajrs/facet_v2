@@ -1,7 +1,7 @@
 /**
  * src/app/dashboard/monitoring/page.tsx
  *
- * API health monitoring page for the Facet admin console.
+ * API health monitoring page for the Archline admin console.
  * Polls GET /api/health every 30 seconds and displays:
  *   - Overall system status banner
  *   - Database latency indicator

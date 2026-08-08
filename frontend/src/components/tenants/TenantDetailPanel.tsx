@@ -8,15 +8,25 @@
 
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import Image from "next/image";
+import api from "@/lib/api";
 import { Tenant } from "@/types";
 import { formatDate, formatPrice, getTenantStatusColor } from "@/lib/utils";
+import ConfirmDeletionModal from "./ConfirmDeletionModal";
 
 interface TenantDetailPanelProps {
   tenant: Tenant;
   onClose: () => void;
   onEdit: (tenant: Tenant) => void;
+  /** Called after any lifecycle action (cancel-deletion, or a modal's onSuccess) to refresh the tenant. */
+  onRefresh: () => void;
+}
+
+/** Days remaining until scheduledPurgeAt, floored, never negative. */
+function daysRemaining(scheduledPurgeAt: string): number {
+  const ms = new Date(scheduledPurgeAt).getTime() - Date.now();
+  return Math.max(0, Math.ceil(ms / 86_400_000));
 }
 
 const FIELD = ({
@@ -38,7 +48,12 @@ export default function TenantDetailPanel({
   tenant,
   onClose,
   onEdit,
+  onRefresh,
 }: TenantDetailPanelProps) {
+  const [deletionModalAction, setDeletionModalAction] = useState<"request-deletion" | "purge" | null>(null);
+  const [cancelling, setCancelling] = useState(false);
+  const [cancelError, setCancelError] = useState<string | null>(null);
+
   // Close on Escape
   useEffect(() => {
     function handleKey(e: KeyboardEvent) {
@@ -47,6 +62,19 @@ export default function TenantDetailPanel({
     document.addEventListener("keydown", handleKey);
     return () => document.removeEventListener("keydown", handleKey);
   }, [onClose]);
+
+  async function handleCancelDeletion() {
+    setCancelling(true);
+    setCancelError(null);
+    try {
+      await api.post(`/tenants/${tenant.id}/cancel-deletion`);
+      onRefresh();
+    } catch {
+      setCancelError("Failed to cancel deletion. Please try again.");
+    } finally {
+      setCancelling(false);
+    }
+  }
 
   return (
     <>
@@ -113,14 +141,62 @@ export default function TenantDetailPanel({
             </div>
           </div>
 
-          {/* Status badge */}
+          {/* Status badge + lifecycle actions */}
           <div>
             <p className="text-xs font-medium text-gray-400 uppercase tracking-wider mb-1">Status</p>
             <span
               className={`inline-block text-xs font-semibold px-2.5 py-1 rounded-full ${getTenantStatusColor(tenant.status)}`}
             >
-              {tenant.status.charAt(0) + tenant.status.slice(1).toLowerCase()}
+              {tenant.status.charAt(0) + tenant.status.slice(1).toLowerCase().replace("_", " ")}
             </span>
+
+            {tenant.status === "SUSPENDED" && (
+              <button
+                onClick={() => setDeletionModalAction("request-deletion")}
+                className="mt-3 block text-xs font-medium text-red-600 hover:text-red-800 transition"
+              >
+                Delete Tenant…
+              </button>
+            )}
+
+            {tenant.status === "PENDING_DELETION" && (
+              <div className="mt-3 space-y-2">
+                {tenant.scheduledPurgeAt && !tenant.readyToPurge && (
+                  <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                    {daysRemaining(tenant.scheduledPurgeAt)} day(s) remaining before this tenant becomes eligible for permanent purge.
+                  </p>
+                )}
+                {tenant.readyToPurge && (
+                  <div className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2 space-y-2">
+                    <p>
+                      Ready to purge since{" "}
+                      {tenant.readyToPurgeAt ? formatDate(tenant.readyToPurgeAt) : "—"}.
+                    </p>
+                    <button
+                      onClick={() => setDeletionModalAction("purge")}
+                      className="font-semibold underline hover:no-underline"
+                    >
+                      Purge Now
+                    </button>
+                  </div>
+                )}
+                {cancelError && <p className="text-xs text-red-600">{cancelError}</p>}
+                <button
+                  onClick={handleCancelDeletion}
+                  disabled={cancelling}
+                  className="text-xs font-medium text-brand-600 hover:text-brand-800 transition disabled:opacity-50"
+                >
+                  {cancelling ? "Cancelling…" : "Cancel Deletion"}
+                </button>
+              </div>
+            )}
+
+            {tenant.status === "DELETED" && (
+              <div className="mt-3 text-xs text-gray-500 space-y-0.5">
+                <p>Purged on {tenant.deletedAt ? formatDate(tenant.deletedAt) : "—"}</p>
+                {tenant.deletionReason && <p>Reason: {tenant.deletionReason}</p>}
+              </div>
+            )}
           </div>
 
           <hr className="border-gray-100" />
@@ -208,23 +284,37 @@ export default function TenantDetailPanel({
 
         {/* Footer actions */}
         <div className="flex items-center gap-3 px-6 py-4 border-t border-gray-200 flex-shrink-0">
-          <button
-            onClick={() => { onClose(); onEdit(tenant); }}
-            className="flex-1 px-4 py-2 text-sm font-medium text-white bg-brand-500 rounded-lg
-                       hover:bg-brand-600 transition"
-          >
-            Edit Tenant
-          </button>
+          {tenant.status !== "DELETED" && (
+            <button
+              onClick={() => { onClose(); onEdit(tenant); }}
+              className="flex-1 px-4 py-2 text-sm font-medium text-white bg-brand-500 rounded-lg
+                         hover:bg-brand-600 transition"
+            >
+              Edit Tenant
+            </button>
+          )}
           <button
             onClick={onClose}
-            className="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300
-                       rounded-lg hover:bg-gray-50 transition"
+            className={`px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300
+                       rounded-lg hover:bg-gray-50 transition ${tenant.status === "DELETED" ? "flex-1" : ""}`}
           >
             Close
           </button>
         </div>
 
       </aside>
+
+      {deletionModalAction && (
+        <ConfirmDeletionModal
+          tenant={tenant}
+          action={deletionModalAction}
+          onClose={() => setDeletionModalAction(null)}
+          onSuccess={() => {
+            setDeletionModalAction(null);
+            onRefresh();
+          }}
+        />
+      )}
     </>
   );
 }

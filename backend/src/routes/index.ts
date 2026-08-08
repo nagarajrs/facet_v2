@@ -21,6 +21,8 @@ import roleRoutes from "./roles";
 import templateRoutes from "./templates";
 import tenantPortalRoutes from "./tenantPortal";
 import { health } from "../controllers/healthController";
+import { getMagicLinkReview, submitMagicLinkReview } from "../controllers/approvalController";
+import { listTagsAdmin, createTag, deleteTag } from "../controllers/tagsController";
 import { requireAuth } from "../middleware/auth";
 import { AuthenticatedRequest } from "../types";
 
@@ -104,5 +106,35 @@ router.use(
  * Auth is applied per-route inside tenantPortal.ts.
  */
 router.use("/tenant", tenantPortalRoutes);
+
+/**
+ * Public magic link review routes — no authentication required.
+ * Used by external consultants and clients to review/approve documents.
+ */
+router.get("/public/review/:token", getMagicLinkReview);
+router.post("/public/review/:token", submitMagicLinkReview);
+
+/**
+ * Platform admin: document tags management.
+ * Requires admin JWT (same as /api/tenants, /api/templates, etc.).
+ */
+router.get(
+  "/tags",
+  (req: Request, res: Response, next: NextFunction) =>
+    requireAuth(req as AuthenticatedRequest, res, next),
+  listTagsAdmin
+);
+router.post(
+  "/tags",
+  (req: Request, res: Response, next: NextFunction) =>
+    requireAuth(req as AuthenticatedRequest, res, next),
+  createTag
+);
+router.delete(
+  "/tags/:id",
+  (req: Request, res: Response, next: NextFunction) =>
+    requireAuth(req as AuthenticatedRequest, res, next),
+  deleteTag
+);
 
 export default router;

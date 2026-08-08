@@ -1,7 +1,7 @@
 /**
  * src/config/s3.ts
  *
- * Singleton AWS S3 client for the Facet backend.
+ * Singleton AWS S3 client for the Archline backend.
  *
  * Authentication strategy: default AWS credential provider chain.
  * When running on ECS or EC2 the SDK automatically reads credentials from the
@@ -18,19 +18,24 @@
 import { S3Client } from "@aws-sdk/client-s3";
 import { env } from "./env";
 
+const explicitCredentials =
+  env.AWS_ACCESS_KEY_ID && env.AWS_SECRET_ACCESS_KEY
+    ? { accessKeyId: env.AWS_ACCESS_KEY_ID, secretAccessKey: env.AWS_SECRET_ACCESS_KEY }
+    : undefined;
+
+if (explicitCredentials) {
+  console.log("🔑 S3: using explicit AWS credentials from environment (local dev)");
+} else {
+  console.log("🔑 S3: using IAM role credential chain (production)");
+}
+
 /**
  * Shared S3Client instance for all S3 operations (logos + project documents).
- * Import this wherever S3 operations are needed rather than constructing a
- * new client each time.
+ * When AWS_ACCESS_KEY_ID + AWS_SECRET_ACCESS_KEY are set in the environment
+ * those are used directly (local dev). Otherwise the SDK falls through to the
+ * IAM role attached to the ECS task / EC2 instance (production).
  */
 export const s3Client = new S3Client({
-  /**
-   * AWS region where the S3 bucket lives.
-   * Must match the bucket's actual region — cross-region requests succeed
-   * but add unnecessary latency and can incur transfer costs.
-   */
   region: env.AWS_REGION,
-
-  // No `credentials` property — the SDK's DefaultCredentialsProvider resolves
-  // them from the execution environment (IAM role, instance profile, etc.).
+  ...(explicitCredentials && { credentials: explicitCredentials }),
 });

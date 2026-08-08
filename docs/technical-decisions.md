@@ -1,8 +1,8 @@
-# Technical Decisions — Facet v2
+# Technical Decisions — Archline
 
-**Product:** Facet v2 — Enterprise SaaS for Architectural Firms  
+**Product:** Archline — Enterprise SaaS for Architectural Firms  
 **Owner:** Xovo Systems  
-**Last updated:** 2026-04-29 (ADR-015–017: document store, S3 presigned URLs, per-project access control)
+**Last updated:** 2026-04-30 (ADR-022: role-based document permissions; supersedes ADR-017)
 
 ---
 
@@ -70,9 +70,9 @@ Three common multi-tenancy patterns: shared DB with tenant ID column, schema-per
 
 | Container | Image base | Port |
 |-----------|------------|------|
-| `facet-frontend` | `node:20-alpine` | 3000 |
-| `facet-tenant-app` | `node:20-alpine` | 3002 |
-| `facet-backend`  | `node:20-alpine` | 3001 |
+| `archline-frontend` | `node:20-alpine` | 3000 |
+| `archline-tenant-app` | `node:20-alpine` | 3002 |
+| `archline-backend`  | `node:20-alpine` | 3001 |
 | Database | AWS RDS PostgreSQL 16 | 5432 |
 
 **Rationale:**
@@ -154,12 +154,15 @@ Tenants (architectural firms) need a logo for branding. Admins can either upload
 - Multer holds the uploaded bytes in memory (no disk I/O inside the container).
 - The AWS SDK v3 `S3Client` is initialised without credentials — it uses the **default credential provider chain**, which automatically picks up the IAM task role on ECS or the instance profile on EC2.
 - Files are stored under `tenants/logos/{uuid}.{ext}` in the configured S3 bucket.
-- The returned S3 URL is saved in the tenant record's `logo` field and also included in the login JWT payload for the tenant portal (so branding is available immediately after login without an extra API call).
+- The returned S3 URL is saved in the tenant record's `logo` field and also included in the login JWT payload for the tenant portal.
 - The bucket, region, and account ID are environment variables; no values are hardcoded.
 
 **Why no access keys?**
 - IAM roles are the AWS-recommended approach for compute workloads — no credentials to rotate, leak, or store.
 - The SDK resolves credentials transparently; no code change is needed when moving between ECS, EC2, or local development with configured AWS profiles.
+
+**Local development override:**  
+The backend checks for optional `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` env vars. If present, they are used explicitly (suitable for local Docker where no IAM role is available). If absent, the SDK falls back to the IAM task role. See ADR-019.
 
 **Tradeoffs:**
 - Local development requires either a real S3 bucket with a developer IAM user profile, or a local S3 mock (e.g. LocalStack).
@@ -221,7 +224,6 @@ When designing the tenant portal architecture, schema-per-tenant isolation was c
 **Tradeoffs:**
 - Drizzle Studio is less mature than Prisma Studio for visual DB browsing — minor concern for a dev tool.
 - `drizzle-kit generate` must be run manually when the schema changes (committed to repo) — the same discipline required by any SQL-based migration tool.
-- Migration to Drizzle required rewriting all service files and the database client — bounded cost since Milestone 1 was the right time to standardise before the tenant portal was built.
 
 ---
 
@@ -297,7 +299,6 @@ The tenant portal has three tiers of protected actions: admin-only (create proje
 
 **Tradeoffs:**
 - `roleName` in the JWT is a snapshot at login time. If a user's role is changed while they are logged in, the change is not reflected until their next login (8-hour JWT expiry). Acceptable for the current feature set; a short-lived token + refresh pattern would mitigate this if needed.
-- Adding new role-gated actions requires a new middleware function or extending an existing one — minor maintenance cost for clear, auditable access control.
 
 ---
 
@@ -333,7 +334,10 @@ Architectural project documents (drawings, PDFs, specs) can be tens to hundreds 
 3. `POST /documents/files/{id}/confirm` — client signals success. Backend moves the record to `AVAILABLE` and sets `uploadedAt`.
 
 **Download flow:**
-- `GET /documents/files/{id}/download` — backend generates a `GetObject` presigned URL (1-hour expiry). Client fetches the file directly from S3.
+- `GET /documents/files/{id}/download` — backend generates a `GetObject` presigned URL (1-hour expiry) with `Content-Disposition: attachment`. Client fetches the file directly from S3.
+
+**Preview flow:**
+- `GET /documents/files/{id}/view` — backend generates a `GetObject` presigned URL (1-hour expiry) with `Content-Disposition: inline` and the correct `ResponseContentType`. Browser renders the file natively (PDF viewer, image). See ADR-020.
 
 **Why presigned URLs over a proxy?**
 - S3 handles bandwidth — containers stay small and predictably sized.
@@ -343,24 +347,177 @@ Architectural project documents (drawings, PDFs, specs) can be tens to hundreds 
 
 **Tradeoffs:**
 - Upload progress cannot be tracked server-side between step 1 and step 3. Files stuck in `UPLOADING` beyond a threshold (e.g. 30 minutes) can be identified and cleaned up by a scheduled job — not yet implemented.
-- The 15-minute upload window is generous for large files on normal connections; it could be shortened for security-sensitive deployments.
 - Both logos and project documents share a single S3 bucket (`AWS_S3_BUCKET`) with key-prefix separation (`logos/` vs `tenant-{slug}/`). A second bucket is not warranted at current scale.
 
 ---
 
-## ADR-017 — Per-User, Per-Project Document Permissions
+## ADR-017 — Per-User, Per-Project Document Permissions *(superseded by ADR-022)*
 
-**Decision:** Document access is controlled by a `project_members` table in each tenant's schema, with three boolean flags per record: `canView`, `canUpload`, `canDownload`.
+**Original decision (2026-04-xx):** Boolean flags (`canView`, `canUpload`, `canDownload`) per `project_members` row.
+
+**Superseded because:** The three-flag model did not support per-folder granularity, provided no inheritance mechanism, and required explicit per-user configuration for every member. As the number of project members and folder structures grew, the lack of inheritance and the binary on/off flags became a maintenance burden.
+
+See **ADR-022** for the replacement design.
+
+---
+
+## ADR-022 — Role-Based, Folder-Level Document Permissions with Inheritance
+
+**Decision:** Replace the per-user boolean flag model with a 4-level role-based permission system applied per folder (and optionally overridden per file), with hierarchical inheritance, bulk push-down, and a full audit trail.
 
 **Context:**  
-Not all project participants should have equal document access. An architect may need upload and download rights; a client liaison may only need to view the folder tree. Blanket role-based access (PM = all rights) would be too coarse.
+The prior `canView/canUpload/canDownload` flags on `project_members` had no concept of folders — access was all-or-nothing per project. Large projects with dozens of subfolders (drawings, MEP, structural, client deliverables) need different access for different roles: engineers get full access to their discipline folder, clients get view-only on approved drawings, consultants have no access to finance documents.
+
+**Permission levels:**
+
+| Level | Meaning |
+|-------|---------|
+| `NOT_SET` | Inherit from parent folder (the default) |
+| `NONE` | Explicitly denied — no access to this folder/file |
+| `VIEWER` | View folder tree, view file metadata, open inline preview |
+| `FULL` | All VIEWER rights plus upload, download, delete, manage |
+
+**Resolution rules:**
+1. Start at the target folder/file; check `folder_role_permissions` / `file_role_permissions` for the user's role(s).
+2. If `NOT_SET`, walk up `parentId` chain until a non-NOT_SET value is found, or the root is reached (→ `NONE`).
+3. If a folder has `stopInheritance = true`, resolution stops there — child folders cannot inherit from further up.
+4. If a user has multiple project roles, the most-permissive resolved level wins.
+5. **Bypasses:** assigned Project Manager always gets FULL; tenant admin bypasses all checks.
 
 **Rationale:**
-- Three orthogonal flags map cleanly to the three user actions (browse tree/metadata, PUT a file, GET a file via presigned URL).
-- The permission check is a simple DB row lookup per API call — fast, auditable, and easy to change without a JWT re-issue.
-- Tenant admins and the project's assigned PM always have implicit full access (enforced in the service layer), so they do not need a `project_members` row.
-- Permissions are managed by admins or PMs via `POST/PUT/DELETE /projects/{id}/members` — the same RBAC middleware gate used for project and task mutations.
+- Role-based over user-based: one permission row per role covers all current and future users with that role — no per-user configuration required.
+- Inheritance avoids the need to explicitly configure every subfolder. The `stopInheritance` flag creates a permission boundary where needed (e.g. a Finance folder that should not inherit from the project root).
+- Push-down (`POST /folders/:id/push-down`) copies the current role's permission to all descendant folders atomically — useful for initial setup of a large folder tree.
+- `project_members` keeps the role-based membership model (UNIQUE(projectId, userId, roleId)) — multiple roles per user on the same project are supported.
+
+**Client invitation flow:**
+- Clients are not created as regular employees; they are invited via `POST /projects/:id/clients/invite`.
+- This creates a `tenant_users` record with `isActive = false, mustChangePassword = true` and a bcrypt-hashed temporary password, then sends an email with credentials.
+- The client logs in with the temp password; the middleware reads `mustChangePassword` from the `tenant_user` cookie and hard-redirects to `/change-password` before allowing `/dashboard` access.
+- On `POST /auth/complete-first-login`, the account is activated (`isActive = true, mustChangePassword = false`) and the invitation's `acceptedAt` is recorded.
+
+**Audit trail:**
+- Every permission mutation (SET, INHERITANCE_STOPPED, INHERITANCE_RESUMED, BULK_PUSH_DOWN) writes a row to `permission_audit_log` with before/after values, the entity path, and the actor.
+- The audit log is queryable with filters (entityType, changeType, date range) and exportable as CSV or PDF (A4 landscape, pdfkit, cover page + paginated data table).
+- Export uses `fetch()` with `Authorization` header from the frontend — tokens are never placed in query strings.
+
+**New tables (per-tenant schema):**
+- `folder_role_permissions` — (folderId, roleId) → permission level
+- `file_role_permissions` — (fileId, roleId) → permission level
+- `permission_audit_log` — immutable append-only log
+- `client_invitations` — tracks invitation state and expiry
+
+**Changes to existing tables:**
+- `project_members` — `canView/canUpload/canDownload` columns removed; `roleId` column added; UNIQUE(projectId, userId, roleId)
+- `project_folders` — `stopInheritance BOOLEAN NOT NULL DEFAULT false` column added
+- `tenant_users` (public schema) — `mustChangePassword BOOLEAN NOT NULL DEFAULT false` column added
 
 **Tradeoffs:**
-- Fine-grained flags require a `project_members` row per user per project. At hundreds of projects and dozens of members each, this table may become large — mitigated by indexing on `(projectId, userId)`.
-- `canUpload = true` also implicitly grants delete rights (deleting a file you uploaded is a natural expectation). This is documented in the API but not split into a separate flag — acceptable for the current use case.
+- Resolution requires traversing the `parentId` chain (up to N hops for N levels of nesting). At typical folder depths (3–6 levels), this is fast. At very deep trees (20+ levels), an index on `parentId` keeps it sub-millisecond.
+- The most-permissive-wins rule means a user with both a NONE-level role and a FULL-level role on the same project gets FULL access. This is intentional — if you assign a user to a role with FULL access, that role's rights override any lower-permission roles.
+- Per-file overrides (`file_role_permissions`) allow exceptions (e.g. a specific version of a contract document visible only to certain roles) but add complexity. They are used sparingly; folder-level permissions cover the majority of use cases.
+
+---
+
+## ADR-017b — Document Approval Workflow State Machine
+
+**Decision:** Document approval is modelled as a versioned state machine with named stages. Each version has a `workflowStatus` enum; the active `file_approval_request` tracks the request and its sequential `file_approval_steps`.
+
+**DESIGN workflow:** `DRAFT → PENDING_PM → PENDING_SA → AWAITING_PM_ACTION → [PENDING_CONSULTANT →] PENDING_CLIENT → APPROVED`
+
+**FINANCE workflow:** `DRAFT → PENDING_PM → PENDING_FM → APPROVED`
+
+**Rationale:**
+- Version-level workflow status (on `project_file_versions`) preserves the audit trail — older versions retain their final status forever.
+- One active `file_approval_request` per file at a time; a new request cannot be started while one is active.
+- External approvers (consultants, clients) do not need portal accounts — they receive a 64-char hex magic-link token (1-hour expiry) via SES email and respond at `GET/POST /public/review/:token`.
+- Magic tokens are stored per step, not per request, so each stage generates a fresh token on each send.
+- Cancellation returns the version to `DRAFT`, allowing a new request to be started. The cancelled request and all its steps remain in the DB for audit.
+
+**Tradeoffs:**
+- Finding a step by magic token requires scanning all tenant schemas (acceptable in dev; a central index table is the production solution — not yet implemented).
+- The `AWAITING_PM_ACTION` status (after SA approval) exists because the PM must decide whether to route to a consultant or directly to the client — this decision cannot be pre-configured without knowing the project context.
+
+---
+
+## ADR-018 — AWS SSM Parameter Store for Secrets Injection into ECS
+
+**Decision:** Production secrets (`DATABASE_URL`, `JWT_SECRET`) are stored in AWS SSM Parameter Store as `SecureString` values and injected into ECS containers at task start via the ECS `secrets` block. They do not appear in plaintext in the task definition or CloudWatch logs.
+
+**Context:**  
+The backend requires a database connection string (including password) and a JWT signing secret. Several storage options were considered: environment variables in plaintext, AWS Secrets Manager, and SSM Parameter Store.
+
+**Rationale:**
+- **SSM Parameter Store (SecureString)** is the natural fit for ECS secrets injection: the ECS agent fetches the value at task start, decrypts it with KMS, and presents it as an environment variable inside the container — with zero application code changes.
+- **Cost:** SSM Standard tier is free; Secrets Manager charges per secret per month. For two secrets, SSM is the cheaper option.
+- **Complexity:** SSM requires no SDK call in application code; the value arrives as a plain environment variable. Secrets Manager requires the application to call `GetSecretValue` at startup, adding latency and SDK complexity.
+- **Rotation:** Neither secret is rotated automatically in the current setup. Both options support rotation equally well; SSM was chosen for simplicity.
+
+**`DATABASE_URL` design:**  
+The full PostgreSQL connection string — including the password — is stored as a single SSM SecureString (`/{name}/db/url`). The alternative (store host/user/dbname as plaintext, password as secret, combine in application code) would require the backend to be aware of the credential split. Storing the full URL keeps the application code simple: it reads one `DATABASE_URL` env var.
+
+The Terraform resource constructs the URL at `apply` time from the RDS endpoint (which is not known until after RDS is created), so the SSM parameter must be created after the RDS instance — Terraform handles this automatically through its dependency graph.
+
+**ECS execution role:**  
+The ECS task execution role has `ssm:GetParameters` and `kms:Decrypt` permissions scoped to `/{name}/*`. The task role (runtime application permissions) does not need SSM access.
+
+**Tradeoffs:**
+- SSM SecureString values stored in Terraform state are marked `sensitive = true` but are still present in the state file. State must be stored in an encrypted backend (S3 + KMS or Terraform Cloud).
+- If the database password is rotated, the SSM parameter must be updated and the ECS service must be re-deployed (new task starts pick up the new value).
+
+---
+
+## ADR-019 — Explicit AWS Credential Fallback for Local Development
+
+**Decision:** The backend S3 (and SES/SNS) clients check for optional `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` environment variables. If both are present, they are passed explicitly to the SDK client. If absent, the SDK uses the default credential provider chain (IAM task role on ECS).
+
+**Context:**  
+In production on ECS Fargate, containers run with an IAM task role — no credentials needed anywhere. Locally, developers use Docker Compose, which provides no IAM role. A developer needs a way to authenticate to a real S3 bucket for testing without changing the production code path.
+
+**Rationale:**
+- The SDK's credential provider chain already supports explicit credentials — no additional library is needed.
+- The check is a two-line conditional: `const credentials = KEY && SECRET ? { accessKeyId: KEY, secretAccessKey: SECRET } : undefined`. This does not affect the production path (where both vars are absent).
+- Credentials are sourced from the root `.env` file, which Docker Compose reads. The root `.env` is git-ignored.
+
+**Tradeoffs:**
+- Developers must have a real S3 bucket and IAM user with appropriate permissions for local testing. LocalStack is a viable alternative but adds setup complexity.
+- A developer who accidentally sets these env vars in a production deployment would override the IAM role — however, the ECS task definition does not include these vars, so this risk only exists if someone manually modifies the task definition.
+
+---
+
+## ADR-020 — Inline File Preview via `Content-Disposition: inline`
+
+**Decision:** The `/view` presigned URL endpoint uses `Content-Disposition: inline` with the correct `ResponseContentType`. This instructs the browser to render the file natively (PDF viewer, image) in a new tab instead of triggering a download.
+
+**Context:**  
+The initial document implementation only provided download URLs (`Content-Disposition: attachment`). Users requested the ability to view PDFs and images directly in the browser without downloading them first.
+
+**Rationale:**
+- S3 presigned `GetObject` URLs support `ResponseContentDisposition` and `ResponseContentType` override parameters. No server-side streaming or proxy is required.
+- `Content-Disposition: inline; filename="<name>"` tells the browser to render the content if it knows how (PDF, PNG, JPEG, etc.). File types the browser cannot render (DOCX, DWG) will fall back to a download prompt — acceptable behaviour.
+- A separate `/view` endpoint (requiring only `canView`) is correct: users who can see a file's name and metadata should be able to view the file's contents. Downloading (saving to disk) is a stricter action requiring `canDownload`.
+- The URL expires in 1 hour — the same as download URLs.
+
+**Tradeoffs:**
+- Browser-native PDF rendering quality varies by browser. Chrome and Firefox have capable built-in PDF viewers; Safari is less reliable for complex PDFs.
+- File types without native browser support (DOCX, DWG, DXF) open a save dialog even with `inline` — the user experience is identical to download for these types.
+- Preview URLs cannot be restricted from saving — a user who can see a PDF in the browser can technically save it via the browser's print/save function. This is an acceptable limitation: `canView` grants the right to see the content, and preventing saving at the browser level is not feasible.
+
+---
+
+## ADR-021 — AWS Cloud Map for Internal Service Discovery (SSR → Backend)
+
+**Decision:** The backend ECS service is registered in an AWS Cloud Map private DNS namespace. Next.js server-side rendering in the tenant portal calls the backend via the Cloud Map DNS name (`http://backend.{name}.local:3001`) instead of going through the public internet or the ALB.
+
+**Context:**  
+Next.js App Router supports both client-side API calls (from the browser) and server-side API calls (from React Server Components or `getServerSideProps` running inside the ECS container). Client-side calls must use `NEXT_PUBLIC_API_URL` (the public ALB domain). Server-side calls should not leave the VPC — traversing the internet adds latency, egress cost, and NAT Gateway traffic.
+
+**Rationale:**
+- **Cloud Map private DNS** creates a DNS record in a VPC-scoped namespace (`backend.{name}.local`). The ECS service updates the record automatically as tasks start and stop (health-checked via the task's own health check).
+- The tenant container resolves `BACKEND_URL=http://backend.{name}.local:3001` at runtime. No hardcoded IP addresses, no service discovery polling in application code.
+- Traffic stays entirely within the private subnets — no NAT Gateway, no internet round-trip, no ALB listener rule needed for internal calls.
+- **Cost:** Cloud Map private DNS namespaces are charged per namespace and per query. For an internal-only namespace with one service, this is minimal.
+
+**Tradeoffs:**
+- Cloud Map DNS TTL is 10 seconds — during a rolling deployment, old tasks drain and new tasks register. The 10-second TTL means the tenant app may briefly route to a draining task. ECS's `deregistration_delay = 30` on the target group ensures the task has time to finish in-flight requests before being deregistered. Cloud Map health checking uses a `failure_threshold = 1` to deregister unhealthy tasks quickly.
+- Developers running locally do not use Cloud Map. The local `BACKEND_URL` points to `http://backend:3001` (Docker Compose service name) or `http://localhost:3001` (direct). This is a different value from production — the distinction is intentional and expected.

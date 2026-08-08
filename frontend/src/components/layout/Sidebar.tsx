@@ -2,7 +2,7 @@
  * src/components/layout/Sidebar.tsx
  *
  * Left-side navigation sidebar for the admin console dashboard.
- * Displays the Facet logo, navigation links, and a sign-out button.
+ * Displays the Archline logo, navigation links, and a sign-out button.
  * Active route is highlighted using Next.js `usePathname`.
  */
 
@@ -112,7 +112,7 @@ export default function Sidebar() {
 
       {/* Logo / product name */}
       <div className="px-6 py-5 border-b border-surface-800">
-        <h1 className="text-white font-bold text-lg tracking-tight">Facet</h1>
+        <h1 className="text-white font-bold text-lg tracking-tight">Archline</h1>
         <p className="text-surface-200 text-xs mt-0.5">Admin Console</p>
       </div>
 

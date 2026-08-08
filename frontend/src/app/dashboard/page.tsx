@@ -155,7 +155,7 @@ export default function DashboardPage() {
 
         {/* Welcome message */}
         <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-6">
-          <h3 className="font-semibold text-gray-900 mb-1">Welcome to the Facet Admin Console</h3>
+          <h3 className="font-semibold text-gray-900 mb-1">Welcome to the Archline Admin Console</h3>
           <p className="text-sm text-gray-500">
             Use the sidebar to manage tenants (architectural firms) and configure
             pricing plans. All changes take effect immediately.

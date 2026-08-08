@@ -1,5 +1,5 @@
 {
-  // TypeScript compiler configuration for the Facet backend.
+  // TypeScript compiler configuration for the Archline backend.
   // Targets Node.js 20 (LTS) with strict type checking enabled.
   "compilerOptions": {
     "target": "ES2020",                        // Node 20 supports ES2020 natively

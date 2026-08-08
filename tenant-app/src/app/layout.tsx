@@ -14,7 +14,7 @@ import "./globals.css";
 import { TenantProvider } from "@/context/TenantContext";
 
 export const metadata: Metadata = {
-  title: "Facet",
+  title: "Archline",
   description: "Project management portal.",
 };
 

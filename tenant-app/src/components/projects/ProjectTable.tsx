@@ -9,13 +9,17 @@
  */
 
 import Link from "next/link";
-import { Pencil, Trash2, FolderOpen } from "lucide-react";
+import { Pencil, Trash2, FolderOpen, Users } from "lucide-react";
+import { getStoredUser } from "@/lib/auth";
+import { canManageBudgetAccess } from "@/types";
+import BudgetValue from "./BudgetValue";
 import type { Project } from "@/types";
 
 interface ProjectTableProps {
   projects: Project[];
   onEdit: (project: Project) => void;
   onDelete: (project: Project) => void;
+  onManageBudgetAccess: (project: Project) => void;
   offset: number; // page offset for S.NO
 }
 
@@ -45,8 +49,11 @@ export default function ProjectTable({
   projects,
   onEdit,
   onDelete,
+  onManageBudgetAccess,
   offset,
 }: ProjectTableProps) {
+  const currentUser = getStoredUser();
+
   if (projects.length === 0) {
     return (
       <div className="bg-white border border-gray-200 rounded-xl flex items-center justify-center py-20">
@@ -107,8 +114,8 @@ export default function ProjectTable({
                 </td>
 
                 {/* BUDGET */}
-                <td className="px-4 py-3 text-gray-600 tabular-nums whitespace-nowrap">
-                  {formatBudget(project.budget)}
+                <td className="px-4 py-3 text-gray-600 whitespace-nowrap">
+                  <BudgetValue project={project} formatted={formatBudget(project.budget)} />
                 </td>
 
                 {/* HANDOVER */}
@@ -141,6 +148,15 @@ export default function ProjectTable({
                     >
                       <FolderOpen className="w-4 h-4" />
                     </Link>
+                    {canManageBudgetAccess(currentUser, project) && (
+                      <button
+                        onClick={() => onManageBudgetAccess(project)}
+                        className="p-1.5 rounded-lg text-gray-400 hover:text-emerald-600 hover:bg-emerald-50 transition-colors"
+                        title="Budget access"
+                      >
+                        <Users className="w-4 h-4" />
+                      </button>
+                    )}
                     <button
                       onClick={() => onEdit(project)}
                       className="p-1.5 rounded-lg text-gray-400 hover:text-blue-600 hover:bg-blue-50 transition-colors"

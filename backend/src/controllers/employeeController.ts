@@ -94,7 +94,8 @@ export async function update(
       req.tenantUser.tenantId,
       req.params.id,
       req.body,
-      req.tenantUser.isAdmin
+      req.tenantUser.isAdmin,
+      req.tenantUser.userId
     );
 
     const response: ApiSuccess<typeof employee> = {
@@ -157,7 +158,7 @@ export async function getRoles(
   next: NextFunction
 ): Promise<void> {
   try {
-    const roleList = await employeeService.listRoles();
+    const roleList = await employeeService.listRoles(req.tenantUser!.tenantId);
 
     const response: ApiSuccess<typeof roleList> = {
       success: true,
